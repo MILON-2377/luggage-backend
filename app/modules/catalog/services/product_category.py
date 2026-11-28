@@ -27,6 +27,9 @@ from app.modules.catalog.dtos.product_category import (
     ProductCategoryListResult,
     ProductCategoryMediaItem,
     ProductCategoryTreeItem,
+    PublicProductCategoryListResult,
+    PublicProductCategoryMediaItem,
+    PublicProductCategoryTreeItem,
     UpdateProductCategoryCommand,
 )
 from app.modules.catalog.enums import ProductCategoryStatus
@@ -462,6 +465,80 @@ class ProductCategoryService(AbstractProductCategoryService):
         await self.uow.flush()
 
         return await self.get_category_configuration(category.id)
+
+    async def list_public_categories(
+        self,
+        page: int,
+        page_size: int,
+    ) -> PublicProductCategoryListResult:
+        repository = self.uow.get_repository(
+            AbstractProductCategoryRepository,
+        )
+
+        offset = (page - 1) * page_size
+
+        roots, total_items = await repository.get_public_root_page(
+            offset=offset,
+            limit=page_size,
+        )
+
+        categories = (
+            await repository.get_public_category_tree(
+                tuple(category.id for category in roots),
+            )
+            if roots
+            else []
+        )
+
+        children_by_parent: dict[uuid.UUID, list[ProductCategory]] = {}
+        for category in categories:
+            if category.parent_id is not None:
+                children_by_parent.setdefault(category.parent_id, []).append(
+                    category,
+                )
+
+        def build_tree(
+            category: ProductCategory,
+            visited: frozenset[uuid.UUID],
+        ) -> PublicProductCategoryTreeItem:
+            path = visited | {category.id}
+
+            children = tuple(
+                build_tree(child, path)
+                for child in children_by_parent.get(category.id, [])
+                if child.id not in path
+            )
+
+            media = tuple(
+                PublicProductCategoryMediaItem(
+                    media_role=item.media_role,
+                    url=item.url,
+                )
+                for item in self._build_media(category)
+            )
+
+            return PublicProductCategoryTreeItem(
+                category_id=category.id,
+                name=category.name,
+                slug=category.slug,
+                description=category.description,
+                media=media,
+                children=children,
+            )
+
+        items = tuple(build_tree(root, frozenset()) for root in roots)
+
+        total_pages = ceil(total_items / page_size) if total_items else 0
+
+        return PublicProductCategoryListResult(
+            items=items,
+            page=page,
+            page_size=page_size,
+            total_items=total_items,
+            total_pages=total_pages,
+            has_previous=page > 1,
+            has_next=page < total_pages,
+        )
 
     def _build_item(
         self,

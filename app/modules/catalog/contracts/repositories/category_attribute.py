@@ -23,3 +23,6 @@ class AbstractCategoryAttributeRepository(AbstractRepository):
         category_id: uuid.UUID,
     ) -> None:
         raise NotImplementedError
+
+
+    

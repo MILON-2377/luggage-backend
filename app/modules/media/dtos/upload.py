@@ -33,3 +33,9 @@ class ConfirmUploadResultDTO:
     height: int | None
     duration: Decimal | None
     url: str | None
+
+
+
+@dataclass(frozen=True, slots=True)
+class ProductMediaValidationResultDTO:
+    media_asset_ids: tuple[uuid.UUID, ...]

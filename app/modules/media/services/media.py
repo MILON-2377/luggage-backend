@@ -27,6 +27,7 @@ from app.modules.media.dtos.upload import (
     ConfirmUploadResultDTO,
     CreateUploadDTO,
     CreateUploadResultDTO,
+    ProductMediaValidationResultDTO,
 )
 from app.modules.media.enums import (
     MediaFileRole,
@@ -35,6 +36,7 @@ from app.modules.media.enums import (
 )
 from app.modules.media.errors.media import (
     MediaAssetNotFoundError,
+    MediaAssetNotReadyError,
     MediaFileNotFoundError,
     MediaNotPendingError,
     MediaStorageLocationNotFoundError,
@@ -281,3 +283,32 @@ class MediaService(AbstractMediaService):
 
         await asset_repository.mark_deleted(asset_id)
         await self.uow.flush()
+
+    async def validate_product_media(
+        self,
+        media_asset_ids: list[uuid.UUID],
+    ) -> ProductMediaValidationResultDTO:
+        if not media_asset_ids:
+            return ProductMediaValidationResultDTO(media_asset_ids=())
+
+        asset_repository = self.uow.get_repository(AbstractMediaAssetRepository)
+
+        assets = await asset_repository.get_by_ids(media_asset_ids)
+
+        assets_by_id = {asset.id: asset for asset in assets}
+
+        for media_asset_id in media_asset_ids:
+            asset = assets_by_id.get(media_asset_id)
+
+            if asset is None:
+                raise MediaAssetNotFoundError(media_asset_id)
+
+            if asset.status != MediaStatus.READY:
+                raise MediaAssetNotReadyError(
+                    media_asset_id=asset.id,
+                    status=asset.status,
+                )
+
+        return ProductMediaValidationResultDTO(
+            media_asset_ids=tuple(media_asset_ids),
+        )

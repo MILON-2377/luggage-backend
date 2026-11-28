@@ -8,6 +8,7 @@ from app.modules.catalog.dtos.product_category import (
     CreateProductCategoryResult,
     ProductCategoryDetailResult,
     ProductCategoryListResult,
+    PublicProductCategoryListResult,
     UpdateProductCategoryCommand,
 )
 from app.modules.catalog.enums import ProductCategoryStatus
@@ -45,4 +46,12 @@ class AbstractProductCategoryService(AbstractService):
         self,
         command: UpdateProductCategoryCommand,
     ) -> ProductCategoryDetailResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def list_public_categories(
+        self,
+        page: int,
+        page_size: int,
+    ) -> PublicProductCategoryListResult:
         raise NotImplementedError

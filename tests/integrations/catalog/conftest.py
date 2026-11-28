@@ -1,25 +1,25 @@
 from collections.abc import AsyncGenerator
 
 import pytest_asyncio
-from sqlalchemy import delete
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database.base import Base
 from app.core.database.session import AsyncSessionLocal
-from app.modules.catalog.models.product_category import ProductCategory
+
+
+async def _truncate_all(session: AsyncSession) -> None:
+    await session.rollback()
+    tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
+    await session.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
+    await session.commit()
 
 
 @pytest_asyncio.fixture
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:
+        await _truncate_all(session)
         try:
             yield session
         finally:
-            await session.rollback()
-            await session.execute(
-                delete(ProductCategory).where(
-                    ProductCategory.slug.in_(
-                        ["travel-bags", "carry-on-bags"]
-                    )
-                )
-            )
-            await session.commit()
+            await _truncate_all(session)

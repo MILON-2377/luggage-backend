@@ -11,6 +11,12 @@ from app.modules.catalog.enums import ProductCategoryStatus
 from app.modules.catalog.models.category_attribute import CategoryAttribute
 from app.modules.catalog.models.category_media import CategoryMedia
 from app.modules.catalog.models.product_category import ProductCategory
+from app.modules.media.enums import (
+    MediaFileRole,
+    MediaStatus,
+    StorageLocationStatus,
+)
+from app.modules.media.models import MediaStorageLocation
 from app.modules.media.models.media_asset import MediaAsset
 from app.modules.media.models.media_file import MediaFile
 
@@ -21,6 +27,28 @@ def _media_load_options():
         .joinedload(CategoryMedia.media_asset)
         .selectinload(MediaAsset.files)
         .selectinload(MediaFile.storage_locations),
+    )
+
+
+def _public_media_load_options():
+    return (
+        selectinload(ProductCategory.category_media)
+        .joinedload(
+            CategoryMedia.media_asset.and_(
+                MediaAsset.status == MediaStatus.READY,
+            ),
+        )
+        .selectinload(
+            MediaAsset.files.and_(
+                MediaFile.file_role == MediaFileRole.ORIGINAL,
+            ),
+        )
+        .selectinload(
+            MediaFile.storage_locations.and_(
+                MediaStorageLocation.is_primary.is_(True),
+                MediaStorageLocation.status == StorageLocationStatus.READY,
+            ),
+        ),
     )
 
 
@@ -217,7 +245,6 @@ class ProductCategoryRepository(
         self,
         category_id: uuid.UUID,
     ) -> ProductCategory | None:
-
         statement = (
             select(ProductCategory)
             .where(
@@ -260,7 +287,7 @@ class ProductCategoryRepository(
         )
 
         result = await self.session.execute(statement)
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     async def has_descendant(
         self,
@@ -285,9 +312,108 @@ class ProductCategoryRepository(
             .where(ProductCategory.deleted_at.is_(None))
         )
 
-        statement = select(descendants.c.id).where(
-            descendants.c.id == descendant_id,
+        statement = (
+            select(descendants.c.id).where(descendants.c.id == descendant_id).limit(1)
         )
 
         result = await self.session.execute(statement)
-        return result.scalar_one_or_none() is not None
+        return result.first() is not None
+
+    async def get_public_root_page(
+        self,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[ProductCategory], int]:
+        root_conditions = (
+            ProductCategory.parent_id.is_(None),
+            ProductCategory.status == ProductCategoryStatus.ACTIVE,
+            ProductCategory.deleted_at.is_(None),
+        )
+
+        count_statement = (
+            select(func.count()).select_from(ProductCategory).where(*root_conditions)
+        )
+
+        total_result = await self.session.execute(count_statement)
+        total_items = total_result.scalar_one()
+
+        if total_items == 0 or offset >= total_items:
+            return [], total_items
+
+        statement = (
+            select(ProductCategory)
+            .where(*root_conditions)
+            .order_by(
+                ProductCategory.display_order,
+                ProductCategory.name,
+                ProductCategory.id,
+            )
+            .offset(offset)
+            .limit(limit)
+        )
+
+        result = await self.session.execute(statement)
+
+        return list(result.scalars().all()), total_items
+
+    async def get_public_category_tree(
+        self,
+        root_ids: tuple[uuid.UUID, ...],
+    ) -> list[ProductCategory]:
+        if not root_ids:
+            return []
+
+        category_tree = (
+            select(ProductCategory.id.label("id"))
+            .where(
+                ProductCategory.id.in_(root_ids),
+                ProductCategory.status == ProductCategoryStatus.ACTIVE,
+                ProductCategory.deleted_at.is_(None),
+            )
+            .cte("public_category_tree", recursive=True)
+        )
+
+        descendants = (
+            select(ProductCategory.id.label("id"))
+            .join(
+                category_tree,
+                ProductCategory.parent_id == category_tree.c.id,
+            )
+            .where(
+                ProductCategory.status == ProductCategoryStatus.ACTIVE,
+                ProductCategory.deleted_at.is_(None),
+            )
+        )
+
+        category_tree = category_tree.union(descendants)
+
+        statement = (
+            select(ProductCategory)
+            .where(ProductCategory.id.in_(select(category_tree.c.id)))
+            .options(*_public_media_load_options())
+            .order_by(
+                ProductCategory.display_order,
+                ProductCategory.name,
+                ProductCategory.id,
+            )
+        )
+
+        result = await self.session.execute(statement)
+
+        return list(result.scalars().all())
+
+    async def get_by_id_with_category_attributes(
+        self,
+        category_id: uuid.UUID,
+    ) -> ProductCategory | None:
+        statement = (
+            select(ProductCategory)
+            .where(
+                ProductCategory.id == category_id,
+                ProductCategory.deleted_at.is_(None),
+            )
+            .options(selectinload(ProductCategory.category_attributes))
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()

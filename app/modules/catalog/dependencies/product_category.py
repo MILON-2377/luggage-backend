@@ -2,8 +2,6 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from app.core.contracts.generators.id_generator import AbstractIDGenerator
-from app.core.contracts.generators.slug_generator import AbstractSlugGenerator
 from app.core.database.unit_of_work import UnitOfWork
 from app.core.generators.dependencies import IDGeneratorDep, SlugGeneratorDep
 from app.modules.catalog.dependencies.uow import get_catalog_uow

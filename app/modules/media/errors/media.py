@@ -53,3 +53,23 @@ class UnsupportedMediaTypeError(ValidationError):
     def __init__(self, media_type: MediaType) -> None:
         self.media_type = media_type
         super().__init__(details={"media_type": media_type.value})
+
+
+class MediaAssetNotReadyError(ConflictError):
+    error_code = "MEDIA_ASSET_NOT_READY"
+    default_message = "The media asset is not ready for product use."
+
+    def __init__(
+        self,
+        *,
+        media_asset_id: uuid.UUID,
+        status: MediaStatus,
+    ) -> None:
+        self.media_asset_id = media_asset_id
+        self.status = status
+        super().__init__(
+            details={
+                "media_asset_id": str(media_asset_id),
+                "status": status.value,
+            }
+        )

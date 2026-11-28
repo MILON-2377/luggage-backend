@@ -29,11 +29,11 @@ from app.modules.catalog.schemas.product_category import (
     UpdateProductCategoryRequest,
 )
 
-router = APIRouter()
+router = APIRouter(prefix="/categories")
 
 
 @router.get(
-    "/categories",
+    "",
     response_model=ProductCategoryListResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -101,7 +101,7 @@ async def list_product_categories(
 
 
 @router.get(
-    "/categories/{category_id}",
+    "/{category_id}",
     response_model=ProductCategoryDetailResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -118,7 +118,7 @@ async def get_product_category(
 
 
 @router.post(
-    "/categories",
+    "",
     response_model=CreateProductCategoryResult,
     status_code=status.HTTP_201_CREATED,
 )
@@ -169,7 +169,7 @@ async def create_product_category(
 
 
 @router.patch(
-    "/categories/{category_id}",
+    "/{category_id}",
     response_model=ProductCategoryDetailResponse,
     status_code=status.HTTP_200_OK,
 )

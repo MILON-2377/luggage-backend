@@ -106,3 +106,30 @@ class UpdateProductCategoryCommand:
     attributes: tuple[CreateCategoryAttributeCommand, ...] | None = None
     media: tuple[CreateCategoryMediaCommand, ...] | None = None
     provided_fields: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProductCategoryMediaItem:
+    media_role: CategoryMediaRole
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProductCategoryTreeItem:
+    category_id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None
+    media: tuple[PublicProductCategoryMediaItem, ...]
+    children: tuple["PublicProductCategoryTreeItem", ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProductCategoryListResult:
+    items: tuple[PublicProductCategoryTreeItem, ...]
+    page: int
+    page_size: int
+    total_items: int
+    total_pages: int
+    has_previous: bool
+    has_next: bool
