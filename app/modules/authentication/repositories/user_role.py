@@ -1,6 +1,7 @@
 import uuid
 
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.core.database.repositories.base import BaseRepository
 from app.modules.authentication.contracts.repositories.user_role import (
@@ -17,8 +18,15 @@ class UserRoleRepository(
         self,
         admin_user_id: uuid.UUID,
     ) -> list[UserRole]:
-        statement = select(UserRole).where(
-            UserRole.admin_user_id == admin_user_id,
+        statement = (
+            select(UserRole)
+            .options(
+                selectinload(UserRole.role),
+            )
+            .where(
+                UserRole.admin_user_id == admin_user_id,
+            )
+            .order_by(UserRole.role_id)
         )
 
         result = await self.session.execute(statement)

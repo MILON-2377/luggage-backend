@@ -69,7 +69,6 @@ class AbstractProductCategoryRepository(AbstractRepository):
     ) -> ProductCategory | None:
         raise NotImplementedError
 
-
     @abstractmethod
     async def has_descendant(
         self,
@@ -77,7 +76,6 @@ class AbstractProductCategoryRepository(AbstractRepository):
         descendant_id: uuid.UUID,
     ) -> bool:
         raise NotImplementedError
-
 
     @abstractmethod
     async def get_public_root_page(
@@ -94,10 +92,13 @@ class AbstractProductCategoryRepository(AbstractRepository):
     ) -> list[ProductCategory]:
         raise NotImplementedError
 
-
     @abstractmethod
     async def get_by_id_with_category_attributes(
         self,
         category_id: uuid.UUID,
     ) -> ProductCategory | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_active_categories(self) -> list[ProductCategory]:
         raise NotImplementedError

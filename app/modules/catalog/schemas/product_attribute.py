@@ -32,7 +32,7 @@ class CreateProductAttributeRequest(BaseModel):
 
 
 class ProductAttributeOptionResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(from_attributes=True)
 
     option_id: uuid.UUID
     label: str

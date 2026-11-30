@@ -4,9 +4,11 @@ from typing import Literal
 
 from app.core.contracts.services.service import AbstractService
 from app.modules.catalog.dtos.product_category import (
+    ActiveProductCategoryListResult,
     CreateProductCategoryCommand,
     CreateProductCategoryResult,
     ProductCategoryDetailResult,
+    ProductCategoryFormSchemaResult,
     ProductCategoryListResult,
     PublicProductCategoryListResult,
     UpdateProductCategoryCommand,
@@ -54,4 +56,15 @@ class AbstractProductCategoryService(AbstractService):
         page: int,
         page_size: int,
     ) -> PublicProductCategoryListResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def list_active_categories(self) -> ActiveProductCategoryListResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_product_form_schema(
+        self,
+        category_id: uuid.UUID,
+    ) -> ProductCategoryFormSchemaResult:
         raise NotImplementedError

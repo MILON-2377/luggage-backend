@@ -64,3 +64,5 @@ class PermissionRepository(
 
         result = await self.session.execute(statement)
         return set(result.scalars().all())
+
+    

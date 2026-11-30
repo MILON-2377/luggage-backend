@@ -13,6 +13,7 @@ from app.modules.catalog.models.product_attribute import ProductAttribute
 from app.modules.catalog.models.product_attribute_option import (
     ProductAttributeOption,
 )
+from app.modules.catalog.models.product_attribute_value import ProductAttributeValue
 from app.modules.catalog.models.product_variant import ProductVariant
 from app.modules.media.models.media_asset import MediaAsset
 
@@ -26,6 +27,7 @@ PayloadFactory = Callable[..., dict[str, Any]]
 async def _count(db_session: AsyncSession, model: type) -> int:
     result = await db_session.execute(select(func.count()).select_from(model))
     return result.scalar_one()
+
 
 def _error_code(response) -> str:
     return response.json()["error"]["code"]
@@ -108,7 +110,9 @@ class TestCreateProductSuccess:
                 {
                     "attribute_id": str(material_attribute.id),
                     "value": "Nylon",
-                    "option_id": str(material_options[0].id),
+                    "selected_options": [
+                        {"option_id": str(material_options[0].id)},
+                    ],
                     "display_order": 0,
                 },
                 {
@@ -207,7 +211,7 @@ class TestCreateProductSuccess:
                 .where(Product.id == uuid.UUID(response.json()["product_id"]))
                 .options(
                     selectinload(Product.attribute_values).selectinload(
-                        Product.attribute_values.property.mapper.class_.selected_options
+                        ProductAttributeValue.selected_options
                     )
                 )
             )
@@ -220,7 +224,6 @@ class TestCreateProductSuccess:
 
 
 class TestCreateProductBusinessRules:
-    
     async def test_category_not_found(
         self,
         client: AsyncClient,
@@ -329,7 +332,6 @@ class TestCreateProductBusinessRules:
         assert response.status_code == 422
         assert _error_code(response) == "PRODUCT_INVALID_CATEGORY_ATTRIBUTE"
 
-
     async def test_missing_required_attribute(
         self,
         client: AsyncClient,
@@ -386,13 +388,16 @@ class TestCreateProductBusinessRules:
                     {
                         "attribute_id": str(material_attribute.id),
                         "value": "Black",
-                        "option_id": str(foreign_option.id),
+                        "selected_options": [
+                            {"option_id": str(foreign_option.id)},
+                        ],
                     }
                 ],
             ),
         )
 
-        assert response.status_code in (400, 422)
+        assert response.status_code == 422
+        assert _error_code(response) == "PRODUCT_INVALID_ATTRIBUTE_OPTION"
 
     async def test_unknown_option_id(
         self,
@@ -530,6 +535,46 @@ class TestCreateProductBusinessRules:
         assert response.status_code >= 400
         assert await _count(db_session, Product) == 0
         assert await _count(db_session, ProductVariant) == 0
+
+    async def test_duplicate_custom_attribute_name_inside_payload(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        product_payload: PayloadFactory,
+    ) -> None:
+        item = {"is_custom": True, "value": "x", "custom_attribute_name": "Warranty"}
+
+        response = await client.post(
+            PRODUCTS_URL,
+            json=product_payload(
+                attribute_values=[item, {**item, "custom_attribute_name": "warranty"}]
+            ),
+        )
+
+        assert response.status_code == 422
+        assert _error_code(response) == "PRODUCT_DUPLICATE_CUSTOM_ATTRIBUTE_NAME"
+        assert await _count(db_session, Product) == 0
+
+    async def test_duplicate_variant_type_value_inside_payload(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        product_payload: PayloadFactory,
+    ) -> None:
+        base = {"name": "V", "variant_type": "color"}
+        response = await client.post(
+            PRODUCTS_URL,
+            json=product_payload(
+                variants=[
+                    {**base, "sku": "DUP-1", "variant_value": "Red"},
+                    {**base, "sku": "DUP-2", "variant_value": "red"},
+                ]
+            ),
+        )
+
+        assert response.status_code == 422
+        assert _error_code(response) == "PRODUCT_DUPLICATE_VARIANT_OPTION"
+        assert await _count(db_session, Product) == 0
 
 
 class TestCreateProductRequestValidation:

@@ -1,6 +1,7 @@
 import uuid
 from dataclasses import dataclass
 
+from app.modules.catalog.dtos.product_attribute import ProductAttributeOptionItem
 from app.modules.catalog.enums import CategoryMediaRole, ProductCategoryStatus
 
 
@@ -133,3 +134,39 @@ class PublicProductCategoryListResult:
     total_pages: int
     has_previous: bool
     has_next: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveProductCategoryTreeItem:
+    category_id: uuid.UUID
+    parent_id: uuid.UUID | None
+    name: str
+    slug: str
+    children: tuple["ActiveProductCategoryTreeItem", ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveProductCategoryListResult:
+    items: tuple[ActiveProductCategoryTreeItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProductCategoryFormAttributeItem:
+    attribute_id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None
+    data_type: str
+    unit: str | None
+    is_custom_allowed: bool
+    is_required: bool
+    display_order: int
+    options: tuple[ProductAttributeOptionItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProductCategoryFormSchemaResult:
+    category_id: uuid.UUID
+    name: str
+    slug: str
+    attributes: tuple[ProductCategoryFormAttributeItem, ...]

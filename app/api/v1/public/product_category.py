@@ -17,11 +17,11 @@ from app.modules.catalog.schemas.product_category import (
     PublicProductCategoryTreeItemResponse,
 )
 
-router = APIRouter()
+router = APIRouter(prefix="/categories")
 
 
 @router.get(
-    "/categories",
+    "",
     response_model=PublicProductCategoryListResponse,
     status_code=status.HTTP_200_OK,
     dependencies=[Depends(rate_limit(RateLimitPolicyName.PUBLIC_API))],

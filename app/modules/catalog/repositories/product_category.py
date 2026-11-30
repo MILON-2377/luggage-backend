@@ -9,51 +9,13 @@ from app.modules.catalog.contracts.repositories.product_category import (
 )
 from app.modules.catalog.enums import ProductCategoryStatus
 from app.modules.catalog.models.category_attribute import CategoryAttribute
-from app.modules.catalog.models.category_media import CategoryMedia
+from app.modules.catalog.models.product_attribute import ProductAttribute
 from app.modules.catalog.models.product_category import ProductCategory
-from app.modules.media.enums import (
-    MediaFileRole,
-    MediaStatus,
-    StorageLocationStatus,
+from app.modules.catalog.repositories.helpers import (
+    _escape_like,
+    _media_load_options,
+    _public_media_load_options,
 )
-from app.modules.media.models import MediaStorageLocation
-from app.modules.media.models.media_asset import MediaAsset
-from app.modules.media.models.media_file import MediaFile
-
-
-def _media_load_options():
-    return (
-        selectinload(ProductCategory.category_media)
-        .joinedload(CategoryMedia.media_asset)
-        .selectinload(MediaAsset.files)
-        .selectinload(MediaFile.storage_locations),
-    )
-
-
-def _public_media_load_options():
-    return (
-        selectinload(ProductCategory.category_media)
-        .joinedload(
-            CategoryMedia.media_asset.and_(
-                MediaAsset.status == MediaStatus.READY,
-            ),
-        )
-        .selectinload(
-            MediaAsset.files.and_(
-                MediaFile.file_role == MediaFileRole.ORIGINAL,
-            ),
-        )
-        .selectinload(
-            MediaFile.storage_locations.and_(
-                MediaStorageLocation.is_primary.is_(True),
-                MediaStorageLocation.status == StorageLocationStatus.READY,
-            ),
-        ),
-    )
-
-
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class ProductCategoryRepository(
@@ -62,6 +24,23 @@ class ProductCategoryRepository(
 ):
     def create(self, category: ProductCategory) -> None:
         self.session.add(category)
+
+    async def get_active_categories(self) -> list[ProductCategory]:
+
+        statement = (
+            select(ProductCategory)
+            .where(
+                ProductCategory.status == ProductCategoryStatus.ACTIVE,
+                ProductCategory.deleted_at.is_(None),
+            )
+            .order_by(
+                ProductCategory.display_order, ProductCategory.name, ProductCategory.id
+            )
+        )
+
+        result = await self.session.execute(statement)
+
+        return list(result.scalars().all())
 
     async def get_by_id(
         self,
@@ -412,7 +391,11 @@ class ProductCategoryRepository(
                 ProductCategory.id == category_id,
                 ProductCategory.deleted_at.is_(None),
             )
-            .options(selectinload(ProductCategory.category_attributes))
+            .options(
+                selectinload(ProductCategory.category_attributes)
+                .joinedload(CategoryAttribute.attribute)
+                .selectinload(ProductAttribute.options)
+            )
         )
 
         result = await self.session.execute(statement)

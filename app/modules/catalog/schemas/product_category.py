@@ -3,7 +3,14 @@ import uuid
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.pagination.schemas import PaginatedResponse
-from app.modules.catalog.enums import CategoryMediaRole, ProductCategoryStatus
+from app.modules.catalog.enums import (
+    AttributeDataType,
+    CategoryMediaRole,
+    ProductCategoryStatus,
+)
+from app.modules.catalog.schemas.product_attribute import (
+    ProductAttributeOptionResponse,
+)
 
 
 class CategoryAttributeInput(BaseModel):
@@ -134,3 +141,50 @@ class PublicProductCategoryListResponse(
     PaginatedResponse[PublicProductCategoryTreeItemResponse],
 ):
     pass
+
+
+class ActiveProductCategoryTreeItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    category_id: uuid.UUID
+    parent_id: uuid.UUID | None
+    name: str
+    slug: str
+    children: list["ActiveProductCategoryTreeItemResponse"] = Field(
+        default_factory=list,
+    )
+
+
+class ActiveProductCategoryListResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    items: list[ActiveProductCategoryTreeItemResponse] = Field(
+        default_factory=list,
+    )
+
+
+class ProductCategoryFormAttributeResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    attribute_id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None
+    data_type: AttributeDataType
+    unit: str | None
+    is_custom_allowed: bool
+    is_required: bool
+    display_order: int
+    options: list[ProductAttributeOptionResponse] = Field(
+        default_factory=list,
+    )
+
+class ProductCategoryFormSchemaResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    category_id: uuid.UUID
+    name: str
+    slug: str
+    attributes: list[ProductCategoryFormAttributeResponse] = Field(
+        default_factory=list,
+    )

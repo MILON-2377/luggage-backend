@@ -22,8 +22,10 @@ from app.modules.catalog.dtos.product_category import (
 )
 from app.modules.catalog.enums import ProductCategoryStatus
 from app.modules.catalog.schemas.product_category import (
+    ActiveProductCategoryListResponse,
     CreateProductCategoryRequest,
     ProductCategoryDetailResponse,
+    ProductCategoryFormSchemaResponse,
     ProductCategoryListResponse,
     ProductCategoryTreeItemResponse,
     UpdateProductCategoryRequest,
@@ -98,6 +100,39 @@ async def list_product_categories(
             has_next=result.has_next,
         ),
     )
+
+
+@router.get(
+    "/active",
+    response_model=ActiveProductCategoryListResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def list_active_product_categories(
+    service: Annotated[
+        AbstractProductCategoryService,
+        Depends(get_product_category_service),
+    ],
+) -> ActiveProductCategoryListResponse:
+    result = await service.list_active_categories()
+
+    return ActiveProductCategoryListResponse.model_validate(result)
+
+
+@router.get(
+    "/{category_id}/product-form-schema",
+    response_model=ProductCategoryFormSchemaResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_product_category_form_schema(
+    category_id: uuid.UUID,
+    service: Annotated[
+        AbstractProductCategoryService,
+        Depends(get_product_category_service),
+    ],
+) -> ProductCategoryFormSchemaResponse:
+    result = await service.get_product_form_schema(category_id)
+
+    return ProductCategoryFormSchemaResponse.model_validate(result)
 
 
 @router.get(

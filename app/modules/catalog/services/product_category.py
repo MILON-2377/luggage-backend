@@ -20,10 +20,14 @@ from app.modules.catalog.contracts.repositories.product_category import (
 from app.modules.catalog.contracts.services.product_category import (
     AbstractProductCategoryService,
 )
+from app.modules.catalog.dtos.product_attribute import ProductAttributeOptionItem
 from app.modules.catalog.dtos.product_category import (
+    ActiveProductCategoryListResult,
     CreateProductCategoryCommand,
     CreateProductCategoryResult,
     ProductCategoryDetailResult,
+    ProductCategoryFormAttributeItem,
+    ProductCategoryFormSchemaResult,
     ProductCategoryListResult,
     ProductCategoryMediaItem,
     ProductCategoryTreeItem,
@@ -47,6 +51,7 @@ from app.modules.catalog.errors.product_category import (
 from app.modules.catalog.models.category_attribute import CategoryAttribute
 from app.modules.catalog.models.category_media import CategoryMedia
 from app.modules.catalog.models.product_category import ProductCategory
+from app.modules.catalog.services.helpers import build_active_category_tree
 from app.modules.media.contracts.repositories.media_asset import (
     AbstractMediaAssetRepository,
 )
@@ -538,6 +543,75 @@ class ProductCategoryService(AbstractProductCategoryService):
             total_pages=total_pages,
             has_previous=page > 1,
             has_next=page < total_pages,
+        )
+
+    async def list_active_categories(self) -> ActiveProductCategoryListResult:
+        repository = self.uow.get_repository(
+            AbstractProductCategoryRepository,
+        )
+
+        categories = await repository.get_active_categories()
+
+        return ActiveProductCategoryListResult(
+            items=build_active_category_tree(categories)
+        )
+
+    async def get_product_form_schema(
+        self,
+        category_id: uuid.UUID,
+    ) -> ProductCategoryFormSchemaResult:
+        repository = self.uow.get_repository(
+            AbstractProductCategoryRepository,
+        )
+
+        category = await repository.get_by_id_with_category_attributes(
+            category_id,
+        )
+
+        if category is None or category.status != ProductCategoryStatus.ACTIVE:
+            raise ProductCategoryNotFoundError()
+
+        attributes = tuple(
+            ProductCategoryFormAttributeItem(
+                attribute_id=item.attribute_id,
+                name=item.attribute.name,
+                slug=item.attribute.slug,
+                description=item.attribute.description,
+                data_type=item.attribute.data_type.value,
+                unit=item.attribute.unit,
+                is_custom_allowed=item.attribute.is_custom_allowed,
+                is_required=item.is_required,
+                display_order=item.display_order,
+                options=tuple(
+                    ProductAttributeOptionItem(
+                        option_id=option.id,
+                        label=option.label,
+                        value=option.value,
+                        display_order=option.display_order,
+                    )
+                    for option in sorted(
+                        item.attribute.options,
+                        key=lambda option: (
+                            option.display_order,
+                            str(option.id),
+                        ),
+                    )
+                ),
+            )
+            for item in sorted(
+                category.category_attributes,
+                key=lambda item: (
+                    item.display_order,
+                    str(item.attribute_id),
+                ),
+            )
+        )
+
+        return ProductCategoryFormSchemaResult(
+            category_id=category.id,
+            name=category.name,
+            slug=category.slug,
+            attributes=attributes,
         )
 
     def _build_item(
