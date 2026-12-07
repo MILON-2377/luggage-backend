@@ -68,6 +68,8 @@ class Quotation(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
             ondelete="SET NULL",
             name="fk_quotations_current_version_id",
             use_alter=True,
+            deferrable=True,
+            initially="DEFERRED",
         ),
         nullable=True,
     )
@@ -118,6 +120,13 @@ class Quotation(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     updater: Mapped["AdminUser | None"] = relationship(
         "AdminUser",
         foreign_keys=[updated_by],
+        lazy="raise",
+    )
+
+    versions: Mapped[list["QuotationVersion"]] = relationship(
+        "QuotationVersion",
+        foreign_keys="QuotationVersion.quotation_id",
+        back_populates="quotation",
         lazy="raise",
     )
 

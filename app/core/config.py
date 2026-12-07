@@ -83,6 +83,14 @@ class Settings(BaseSettings):
     FRONTEND_BASE_URL: str
     INVITATION_ACCEPTANCE_PATH: str = "/accept-invitation"
 
+    # Quotation access
+    QUOTATION_ACCESS_PATH: str = "/quotation"
+    QUOTATION_ACCESS_TOKEN_EXPIRE_DAYS: int = Field(
+        default=7,
+        gt=0,
+        le=90,
+    )
+
     # Authentication session
     AUTH_SESSION_EXPIRE_DAYS: int = Field(default=7, gt=0, le=90)
 

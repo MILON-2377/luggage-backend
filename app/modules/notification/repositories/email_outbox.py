@@ -1,10 +1,9 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import cast
 
 from sqlalchemy import select, update
 from sqlalchemy.engine import CursorResult
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database.repositories.base import BaseRepository
 from app.modules.notification.contracts.repositories.email_outbox import (

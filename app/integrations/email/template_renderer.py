@@ -53,10 +53,10 @@ class Jinja2EmailTemplateRenderer(AbstractEmailTemplateRenderer):
                 context,
             )
         except TemplateError as exc:
-            logger.error(
-                "Email template failed: name=%s error_type=%s",
+            logger.exception(
+                "Email template failed: name=%s error=%s",
                 template_name,
-                type(exc).__name__,
+                str(exc),
             )
             raise EmailTemplateError from exc
 

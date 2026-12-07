@@ -11,6 +11,8 @@ class RateLimitPolicyName(StrEnum):
     INQUIRY_SUBMISSION = "inquiry_submission"
     PAYMENT = "payment"
     INITIAL_MFA_SETUP = "initial_mfa_setup"
+    QUOTATION = "quotation"
+    INQUIRY_ATTACHMENT_UPLOAD = "inquiry_attachment_upload"
 
 
 class RedisFailureMode(StrEnum):
@@ -68,6 +70,18 @@ RATE_LIMIT_POLICIES: dict[RateLimitPolicyName, RateLimitPolicy] = {
         name=RateLimitPolicyName.AUTHENTICATED_API,
         capacity=60,
         refill_rate=1.0,
+        redis_failure_mode=RedisFailureMode.FAIL_CLOSED,
+    ),
+    RateLimitPolicyName.QUOTATION: RateLimitPolicy(
+        name=RateLimitPolicyName.QUOTATION,
+        capacity=30,
+        refill_rate=1.0,
+        redis_failure_mode=RedisFailureMode.FAIL_CLOSED,
+    ),
+    RateLimitPolicyName.INQUIRY_ATTACHMENT_UPLOAD: RateLimitPolicy(
+        name=RateLimitPolicyName.INQUIRY_ATTACHMENT_UPLOAD,
+        capacity=20,
+        refill_rate=1 / 30,
         redis_failure_mode=RedisFailureMode.FAIL_CLOSED,
     ),
 }

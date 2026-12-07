@@ -13,3 +13,4 @@ class PermissionResource(StrEnum):
     COMPANY = "company"
     INQUIRIES = "inquiries"
     SETTINGS = "settings"
+    QUOTATION = "quotation"

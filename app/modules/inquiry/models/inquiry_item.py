@@ -85,7 +85,7 @@ class InquiryItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     specifications: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB,
+        JSONB(none_as_null=True),
         nullable=True,
     )
 

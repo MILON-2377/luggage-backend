@@ -84,7 +84,7 @@ class QuotationItem(UUIDPrimaryKeyMixin, Base):
     total_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
 
     specifications: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB,
+        JSONB(none_as_null=True),
         nullable=True,
     )
 

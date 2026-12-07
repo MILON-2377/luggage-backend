@@ -1,0 +1,244 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import Sequence, exists, func, or_, select, update
+from sqlalchemy.orm import contains_eager, joinedload, selectinload
+
+from app.core.database.repositories.base import BaseRepository
+from app.modules.inquiry.models.inquiry import Inquiry
+from app.modules.quotation.contracts.repositories.quotation import (
+    AbstractQuotationRepository,
+)
+from app.modules.quotation.dtos.quotation import (
+    QuotationListFilters,
+    QuotationSortBy,
+    SortOrder,
+)
+from app.modules.quotation.enums import QuotationStatus
+from app.modules.quotation.models.quotation import Quotation
+from app.modules.quotation.models.quotation_access_token import (
+    QuotationAccessToken,
+)
+from app.modules.quotation.models.quotation_activity import QuotationActivity
+from app.modules.quotation.models.quotation_version import QuotationVersion
+
+QUOTATION_NUMBER_SEQUENCE = Sequence("quotation_number_seq")
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+class QuotationRepository(
+    BaseRepository[Quotation],
+    AbstractQuotationRepository,
+):
+    def create(self, quotation: Quotation) -> None:
+        self.session.add(quotation)
+
+    async def get_next_quotation_sequence(self) -> int:
+        result = await self.session.execute(
+            select(QUOTATION_NUMBER_SEQUENCE.next_value()),
+        )
+        return int(result.scalar_one())
+
+    async def inquiry_exists(self, inquiry_id: uuid.UUID) -> bool:
+        statement = select(
+            exists().where(
+                Inquiry.id == inquiry_id,
+                Inquiry.deleted_at.is_(None),
+            )
+        )
+        result = await self.session.execute(statement)
+        return bool(result.scalar_one())
+
+    async def get_by_id_with_details(self, quotation_id: uuid.UUID) -> Quotation | None:
+
+        statement = (
+            select(Quotation)
+            .options(
+                selectinload(Quotation.inquiry),
+                selectinload(Quotation.current_version).selectinload(
+                    QuotationVersion.items
+                ),
+            )
+            .where(Quotation.id == quotation_id, Quotation.deleted_at.is_(None))
+        )
+
+        result = await self.session.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    async def get_by_id_for_update(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> Quotation | None:
+        statement = (
+            select(Quotation)
+            .options(selectinload(Quotation.inquiry))
+            .where(
+                Quotation.id == quotation_id,
+                Quotation.deleted_at.is_(None),
+            )
+            .with_for_update()
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    async def get_next_version_number(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> int:
+        statement = select(
+            func.coalesce(func.max(QuotationVersion.version_number), 0) + 1
+        ).where(QuotationVersion.quotation_id == quotation_id)
+
+        result = await self.session.execute(statement)
+        return int(result.scalar_one())
+
+    def create_version(self, version: QuotationVersion) -> None:
+        self.session.add(version)
+
+    async def get_current_version_for_update(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> QuotationVersion | None:
+        statement = (
+            select(QuotationVersion)
+            .join(
+                Quotation,
+                Quotation.current_version_id == QuotationVersion.id,
+            )
+            .options(
+                selectinload(QuotationVersion.items),
+            )
+            .where(
+                Quotation.id == quotation_id,
+                Quotation.deleted_at.is_(None),
+            )
+            .with_for_update(of=QuotationVersion)
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    def create_access_token(
+        self,
+        access_token: QuotationAccessToken,
+    ) -> None:
+        self.session.add(access_token)
+
+    def create_activity(
+        self,
+        activity: QuotationActivity,
+    ) -> None:
+        self.session.add(activity)
+
+    async def revoke_active_access_tokens(
+        self,
+        quotation_id: uuid.UUID,
+        revoked_at: datetime,
+    ) -> int:
+        statement = (
+            update(QuotationAccessToken)
+            .where(
+                QuotationAccessToken.quotation_id == quotation_id,
+                QuotationAccessToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=revoked_at)
+        )
+
+        result = await self.session.execute(statement)
+        return int(result.rowcount or 0)
+
+    async def get_quotation_page(
+        self,
+        offset: int,
+        limit: int,
+        filters: QuotationListFilters,
+        sort_by: QuotationSortBy,
+        sort_order: SortOrder,
+    ) -> tuple[list[Quotation], int]:
+        conditions = self._build_list_conditions(filters)
+
+        count_statement = (
+            select(func.count())
+            .select_from(Quotation)
+            .join(Inquiry, Inquiry.id == Quotation.inquiry_id)
+            .where(*conditions)
+        )
+        total_items = (await self.session.execute(count_statement)).scalar_one()
+
+        if total_items == 0:
+            return [], 0
+
+        sort_columns = {
+            "created_at": Quotation.created_at,
+            "valid_until": Quotation.valid_until,
+            "quotation_number": Quotation.quotation_number,
+        }
+        column = sort_columns[sort_by]
+        ordering = column.asc() if sort_order == "asc" else column.desc()
+        if sort_by == "valid_until":
+            ordering = ordering.nulls_last()
+
+        statement = (
+            select(Quotation)
+            .join(Quotation.inquiry)
+            .options(
+                contains_eager(Quotation.inquiry),
+                joinedload(Quotation.current_version),
+            )
+            .where(*conditions)
+            .order_by(ordering, Quotation.id.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+
+        result = await self.session.execute(statement)
+        return list(result.scalars().all()), total_items
+
+    @staticmethod
+    def _build_list_conditions(filters: QuotationListFilters) -> list:
+        conditions: list = []
+
+        if not filters.include_deleted:
+            conditions.append(Quotation.deleted_at.is_(None))
+
+        if filters.status is not None:
+            conditions.append(Quotation.status == filters.status)
+
+        if filters.inquiry_id is not None:
+            conditions.append(Quotation.inquiry_id == filters.inquiry_id)
+
+        if filters.created_from is not None:
+            conditions.append(Quotation.created_at >= filters.created_from)
+
+        if filters.created_to is not None:
+            conditions.append(Quotation.created_at <= filters.created_to)
+
+        if filters.expiring_between is not None:
+            start, end = filters.expiring_between
+            conditions.extend(
+                [
+                    Quotation.status == QuotationStatus.SENT,
+                    Quotation.valid_until.is_not(None),
+                    Quotation.valid_until >= start,
+                    Quotation.valid_until <= end,
+                ]
+            )
+
+        if filters.search:
+            pattern = f"%{_escape_like(filters.search)}%"
+            conditions.append(
+                or_(
+                    Quotation.quotation_number.ilike(pattern, escape="\\"),
+                    Inquiry.inquiry_number.ilike(pattern, escape="\\"),
+                    Inquiry.customer_name.ilike(pattern, escape="\\"),
+                    Inquiry.company_name.ilike(pattern, escape="\\"),
+                    Inquiry.email.ilike(pattern, escape="\\"),
+                )
+            )
+
+        return conditions

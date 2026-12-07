@@ -3,7 +3,6 @@ from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
 from typing import TYPE_CHECKING
 
-from app.modules.quotation.enums.acceptance_method import AcceptanceMethod
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
@@ -22,6 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.core.database.base import Base
 from app.core.database.mixins import UUIDPrimaryKeyMixin
+from app.modules.quotation.enums.acceptance_method import AcceptanceMethod
 
 if TYPE_CHECKING:
     from app.modules.quotation.models.quotation import Quotation
@@ -97,6 +97,7 @@ class QuotationAcceptance(UUIDPrimaryKeyMixin, Base):
 
     quotation_version: Mapped["QuotationVersion"] = relationship(
         "QuotationVersion",
+        foreign_keys=[quotation_version_id],
         lazy="raise",
     )
 

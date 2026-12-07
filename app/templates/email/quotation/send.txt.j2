@@ -1,0 +1,21 @@
+Hello {{ customer_name }},
+
+Thank you for your inquiry. We have prepared a quotation for your review.
+
+Quotation Number: {{ quotation_number }}
+Company: {{ company_name }}
+Total: {{ currency }} {{ total_amount }}
+
+View your quotation using the secure link below:
+
+{{ access_url }}
+
+This link expires on {{ expires_at.strftime("%B %d, %Y at %H:%M UTC") }}.
+
+If you have any questions, please reply to this email.
+
+Best regards,
+{{ company_name }}
+
+---
+This is an automated quotation notification.

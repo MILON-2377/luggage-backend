@@ -23,11 +23,22 @@ from app.modules.catalog.models import (
     ProductMedia,
     ProductVariant,
 )
+from app.modules.inquiry.models import Inquiry, InquiryAttachment, InquiryItem
 from app.modules.media.models import MediaAsset, MediaFile, MediaStorageLocation
 from app.modules.notification.models import (
     EmailOutbox,
     Notification,
     NotificationRecipient,
+)
+from app.modules.quotation.models import (
+    Quotation,
+    QuotationAcceptance,
+    QuotationAccessToken,
+    QuotationActivity,
+    QuotationChangeRequest,
+    QuotationItem,
+    QuotationRejection,
+    QuotationVersion,
 )
 
 __all__ = [
@@ -58,4 +69,15 @@ __all__ = [
     "Role",
     "RolePermission",
     "UserRole",
+    "Quotation",
+    "QuotationAccessToken",
+    "QuotationAcceptance",
+    "QuotationActivity",
+    "QuotationChangeRequest",
+    "QuotationItem",
+    "QuotationRejection",
+    "QuotationVersion",
+    "Inquiry",
+    "InquiryAttachment",
+    "InquiryItem",
 ]

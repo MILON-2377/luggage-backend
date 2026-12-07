@@ -25,6 +25,8 @@ from app.modules.inquiry.enums import InquirySource, InquiryStatus
 
 if TYPE_CHECKING:
     from app.modules.authentication.models.admin_user import AdminUser
+    from app.modules.inquiry.models.inquiry_attachment import InquiryAttachment
+    from app.modules.inquiry.models.inquiry_item import InquiryItem
 
 
 class Inquiry(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
@@ -123,6 +125,24 @@ class Inquiry(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     assignee: Mapped["AdminUser | None"] = relationship(
         "AdminUser",
         foreign_keys=[assigned_to],
+        lazy="raise",
+    )
+
+    items: Mapped[list["InquiryItem"]] = relationship(
+        "InquiryItem",
+        back_populates="inquiry",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="InquiryItem.created_at",
+        lazy="raise",
+    )
+
+    attachments: Mapped[list["InquiryAttachment"]] = relationship(
+        "InquiryAttachment",
+        back_populates="inquiry",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="InquiryAttachment.created_at",
         lazy="raise",
     )
 
