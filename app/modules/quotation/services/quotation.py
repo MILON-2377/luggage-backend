@@ -9,6 +9,7 @@ from app.core.config import Settings
 from app.core.contracts.database.unit_of_work import AbstractUnitOfWork
 from app.core.contracts.generators.id_generator import AbstractIDGenerator
 from app.integrations.email.template_renderer import Jinja2EmailTemplateRenderer
+from app.integrations.pdf.quotation_renderer import QuotationPDFRenderer
 from app.integrations.security.sha256_token_hasher import SHA256TokenHasher
 from app.modules.authentication.contracts.repositories.role import (
     AbstractRoleRepository,
@@ -23,21 +24,46 @@ from app.modules.quotation.contracts.services.quotation import (
     AbstractQuotationService,
 )
 from app.modules.quotation.dtos.quotation import (
+    CancelQuotationCommand,
+    CancelQuotationResult,
+    CreateQuotationAccessTokenCommand,
+    CreateQuotationAccessTokenResult,
     CreateQuotationCommand,
     CreateQuotationResult,
     CreateQuotationVersionCommand,
     CreateQuotationVersionResult,
+    DeleteQuotationCommand,
+    DeleteQuotationResult,
+    ExtendQuotationValidityCommand,
+    ExtendQuotationValidityResult,
+    GetInquiryQuotationsQuery,
+    GetInquiryQuotationsResult,
+    GetQuotationAccessTokensQuery,
+    GetQuotationAccessTokensResult,
     GetQuotationDetailResult,
+    GetQuotationVersionQuery,
+    GetQuotationVersionResult,
+    GetQuotationVersionsQuery,
+    GetQuotationVersionsResult,
+    InquiryQuotationListItem,
+    QuotationAccessTokenItem,
     QuotationInquiryResult,
     QuotationItemResult,
     QuotationListFilters,
     QuotationListItem,
     QuotationListResult,
     QuotationSortBy,
+    QuotationStatsResult,
     QuotationVersionResult,
+    RestoreQuotationCommand,
+    RestoreQuotationResult,
+    RevokeAllQuotationAccessTokensCommand,
+    RevokeQuotationAccessTokenCommand,
     SendQuotationCommand,
     SendQuotationResult,
     SortOrder,
+    UpdateQuotationCommand,
+    UpdateQuotationResult,
     UpdateQuotationVersionCommand,
     UpdateQuotationVersionResult,
 )
@@ -47,9 +73,13 @@ from app.modules.quotation.enums import (
     QuotationStatus,
 )
 from app.modules.quotation.errors.quotation import (
+    QuotationAccessTokenNotFoundError,
+    QuotationCannotBeCancelledError,
     QuotationCannotBeSentError,
+    QuotationCannotExtendValidityError,
     QuotationInquiryNotFoundError,
     QuotationInvalidDateRangeError,
+    QuotationInvalidExtendedValidUntilError,
     QuotationInvalidStatusError,
     QuotationInvalidValidUntilError,
     QuotationNotFoundError,
@@ -607,3 +637,664 @@ class QuotationService(AbstractQuotationService):
             updated_at=quotation.updated_at,
             deleted_at=quotation.deleted_at,
         )
+
+    async def get_stats(self) -> QuotationStatsResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        now = datetime.now(UTC)
+
+        status_counts, expiring_count = await repository.get_quotation_stats(
+            now=now,
+            expiring_before=now + timedelta(days=7),
+        )
+
+        draft_count = status_counts.get(QuotationStatus.DRAFT, 0)
+        sent_count = status_counts.get(QuotationStatus.SENT, 0)
+        accepted_count = status_counts.get(QuotationStatus.ACCEPTED, 0)
+        rejected_count = status_counts.get(QuotationStatus.REJECTED, 0)
+        expired_count = status_counts.get(QuotationStatus.EXPIRED, 0)
+        cancelled_count = status_counts.get(QuotationStatus.CANCELLED, 0)
+
+        return QuotationStatsResult(
+            total_quotations=sum(status_counts.values()),
+            draft_count=draft_count,
+            sent_count=sent_count,
+            accepted_count=accepted_count,
+            rejected_count=rejected_count,
+            expired_count=expired_count,
+            cancelled_count=cancelled_count,
+            expiring_within_7_days=expiring_count,
+        )
+
+    async def update(
+        self,
+        command: UpdateQuotationCommand,
+    ) -> UpdateQuotationResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        quotation = await repository.get_by_id_for_update(
+            command.quotation_id,
+        )
+
+        if quotation is None:
+            raise QuotationNotFoundError(str(command.quotation_id))
+
+        if quotation.status != QuotationStatus.DRAFT:
+            raise QuotationInvalidStatusError()
+
+        if command.valid_until <= datetime.now(UTC):
+            raise QuotationInvalidValidUntilError()
+
+        quotation.valid_until = command.valid_until
+
+        await self.uow.flush()
+
+        return UpdateQuotationResult(
+            quotation_id=quotation.id,
+            valid_until=quotation.valid_until,
+        )
+
+    async def delete(
+        self,
+        command: DeleteQuotationCommand,
+    ) -> DeleteQuotationResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+        role_repository = self.uow.get_repository(AbstractRoleRepository)
+
+        quotation = await repository.get_by_id_for_update(
+            command.quotation_id,
+        )
+
+        if quotation is None:
+            raise QuotationNotFoundError(str(command.quotation_id))
+
+        now = datetime.now(UTC)
+
+        revoked_tokens = await repository.revoke_active_access_tokens(
+            quotation.id,
+            now,
+        )
+
+        is_super_admin = await role_repository.has_role(
+            command.deleted_by,
+            RoleType.SUPER_ADMIN.value,
+        )
+
+        actor_type = (
+            ActivityActorType.SUPER_ADMIN if is_super_admin else ActivityActorType.ADMIN
+        )
+
+        await repository.soft_delete(
+            quotation=quotation,
+            deleted_at=now,
+        )
+
+        quotation.updated_by = command.deleted_by
+
+        repository.create_activity(
+            QuotationActivity(
+                id=self.id_generator.generate(),
+                quotation_id=quotation.id,
+                quotation_version_id=quotation.current_version_id,
+                action=ActivityAction.DELETED,
+                actor_type=actor_type,
+                actor_admin_id=command.deleted_by,
+                metadata={
+                    "revoked_access_tokens": revoked_tokens,
+                },
+            )
+        )
+
+        await self.uow.flush()
+
+        return DeleteQuotationResult(
+            quotation_id=quotation.id,
+            deleted_at=now,
+        )
+
+    async def restore(
+        self,
+        command: RestoreQuotationCommand,
+    ) -> RestoreQuotationResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+        role_repository = self.uow.get_repository(AbstractRoleRepository)
+
+        quotation = await repository.get_by_id_for_update_including_deleted(
+            command.quotation_id,
+        )
+
+        if quotation is None:
+            raise QuotationNotFoundError(str(command.quotation_id))
+
+        now = datetime.now(UTC)
+
+        if quotation.deleted_at is not None:
+            is_super_admin = await role_repository.has_role(
+                command.restored_by,
+                RoleType.SUPER_ADMIN.value,
+            )
+
+            actor_type = (
+                ActivityActorType.SUPER_ADMIN
+                if is_super_admin
+                else ActivityActorType.ADMIN
+            )
+
+            quotation.deleted_at = None
+            quotation.updated_by = command.restored_by
+
+            repository.create_activity(
+                QuotationActivity(
+                    id=self.id_generator.generate(),
+                    quotation_id=quotation.id,
+                    quotation_version_id=quotation.current_version_id,
+                    action=ActivityAction.RESTORED,
+                    actor_type=actor_type,
+                    actor_admin_id=command.restored_by,
+                    metadata={},
+                )
+            )
+
+            await self.uow.flush()
+
+        return RestoreQuotationResult(
+            quotation_id=quotation.id,
+            restored_at=now,
+        )
+
+    async def get_by_inquiry_id(
+        self,
+        query: GetInquiryQuotationsQuery,
+    ) -> GetInquiryQuotationsResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        if not await repository.inquiry_exists(query.inquiry_id):
+            raise QuotationInquiryNotFoundError(str(query.inquiry_id))
+
+        quotations = await repository.get_by_inquiry_id(query.inquiry_id)
+
+        items = tuple(
+            InquiryQuotationListItem(
+                quotation_id=quotation.id,
+                quotation_number=quotation.quotation_number,
+                status=quotation.status,
+                valid_until=quotation.valid_until,
+                current_version_number=(
+                    quotation.current_version.version_number
+                    if quotation.current_version
+                    else None
+                ),
+                currency=(
+                    quotation.current_version.currency
+                    if quotation.current_version
+                    else None
+                ),
+                total_amount=(
+                    quotation.current_version.total_amount
+                    if quotation.current_version
+                    else None
+                ),
+                created_at=quotation.created_at,
+                updated_at=quotation.updated_at,
+            )
+            for quotation in quotations
+        )
+
+        return GetInquiryQuotationsResult(
+            inquiry_id=query.inquiry_id,
+            items=items,
+            total_items=len(items),
+        )
+
+    async def get_versions(
+        self,
+        query: GetQuotationVersionsQuery,
+    ) -> GetQuotationVersionsResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        if not await repository.quotation_exists(query.quotation_id):
+            raise QuotationNotFoundError(str(query.quotation_id))
+
+        versions = await repository.get_versions(query.quotation_id)
+
+        items = tuple(
+            QuotationVersionResult(
+                version_id=version.id,
+                version_number=version.version_number,
+                subtotal=version.subtotal,
+                discount_amount=version.discount_amount,
+                shipping_cost=version.shipping_cost,
+                tax_amount=version.tax_amount,
+                total_amount=version.total_amount,
+                currency=version.currency,
+                payment_terms=version.payment_terms,
+                delivery_terms=version.delivery_terms,
+                notes=version.notes,
+                created_at=version.created_at,
+                items=tuple(
+                    QuotationItemResult(
+                        item_id=item.id,
+                        product_id=item.product_id,
+                        product_variant_id=item.product_variant_id,
+                        product_name=item.product_name,
+                        product_code=item.product_code,
+                        description=item.description,
+                        quantity=item.quantity,
+                        unit_price=item.unit_price,
+                        discount_amount=item.discount_amount,
+                        total_price=item.total_price,
+                        specifications=item.specifications,
+                    )
+                    for item in version.items
+                ),
+            )
+            for version in versions
+        )
+
+        return GetQuotationVersionsResult(
+            quotation_id=query.quotation_id,
+            versions=items,
+            total_items=len(items),
+        )
+
+    async def get_version(
+        self,
+        query: GetQuotationVersionQuery,
+    ) -> GetQuotationVersionResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        if not await repository.quotation_exists(query.quotation_id):
+            raise QuotationNotFoundError(str(query.quotation_id))
+
+        version = await repository.get_version_by_id(
+            quotation_id=query.quotation_id,
+            version_id=query.version_id,
+        )
+
+        if version is None:
+            raise QuotationVersionNotFoundError(str(query.version_id))
+
+        version_result = QuotationVersionResult(
+            version_id=version.id,
+            version_number=version.version_number,
+            subtotal=version.subtotal,
+            discount_amount=version.discount_amount,
+            shipping_cost=version.shipping_cost,
+            tax_amount=version.tax_amount,
+            total_amount=version.total_amount,
+            currency=version.currency,
+            payment_terms=version.payment_terms,
+            delivery_terms=version.delivery_terms,
+            notes=version.notes,
+            created_at=version.created_at,
+            items=tuple(
+                QuotationItemResult(
+                    item_id=item.id,
+                    product_id=item.product_id,
+                    product_variant_id=item.product_variant_id,
+                    product_name=item.product_name,
+                    product_code=item.product_code,
+                    description=item.description,
+                    quantity=item.quantity,
+                    unit_price=item.unit_price,
+                    discount_amount=item.discount_amount,
+                    total_price=item.total_price,
+                    specifications=item.specifications,
+                )
+                for item in version.items
+            ),
+        )
+
+        return GetQuotationVersionResult(
+            quotation_id=query.quotation_id,
+            version=version_result,
+        )
+
+    async def extend_validity(
+        self,
+        command: ExtendQuotationValidityCommand,
+    ) -> ExtendQuotationValidityResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+        role_repository = self.uow.get_repository(AbstractRoleRepository)
+
+        now = datetime.now(UTC)
+
+        quotation = await repository.get_by_id_for_update(
+            command.quotation_id,
+        )
+
+        if quotation is None:
+            raise QuotationNotFoundError(str(command.quotation_id))
+
+        if quotation.status not in (
+            QuotationStatus.SENT,
+            QuotationStatus.EXPIRED,
+        ):
+            raise QuotationCannotExtendValidityError()
+
+        previous_valid_until = quotation.valid_until
+
+        if command.valid_until <= now or (
+            previous_valid_until is not None
+            and command.valid_until <= previous_valid_until
+        ):
+            raise QuotationInvalidExtendedValidUntilError()
+
+        previous_status = quotation.status
+
+        # Extending an expired quotation reopens it.
+        quotation.valid_until = command.valid_until
+        quotation.status = QuotationStatus.SENT
+        quotation.updated_by = command.extended_by
+
+        # Keep the customer's existing link working: tokens that were capped
+        # at the old validity date follow the new one.
+        extended_tokens = await repository.extend_access_tokens_expiry(
+            quotation_id=quotation.id,
+            previous_valid_until=previous_valid_until,
+            new_valid_until=command.valid_until,
+            token_ttl_days=self.settings.QUOTATION_ACCESS_TOKEN_EXPIRE_DAYS,
+        )
+
+        is_super_admin = await role_repository.has_role(
+            command.extended_by,
+            RoleType.SUPER_ADMIN.value,
+        )
+
+        if is_super_admin:
+            actor_type = ActivityActorType.SUPER_ADMIN
+        else:
+            actor_type = ActivityActorType.ADMIN
+
+        repository.create_activity(
+            QuotationActivity(
+                id=self.id_generator.generate(),
+                quotation_id=quotation.id,
+                quotation_version_id=quotation.current_version_id,
+                action=ActivityAction.VALIDITY_EXTENDED,
+                actor_type=actor_type,
+                actor_admin_id=command.extended_by,
+                metadata={
+                    "previous_status": previous_status.value,
+                    "new_status": quotation.status.value,
+                    "previous_valid_until": (
+                        previous_valid_until.isoformat()
+                        if previous_valid_until is not None
+                        else None
+                    ),
+                    "new_valid_until": command.valid_until.isoformat(),
+                    "extended_access_tokens": extended_tokens,
+                },
+            )
+        )
+
+        await self.uow.flush()
+
+        return ExtendQuotationValidityResult(
+            quotation_id=quotation.id,
+            quotation_number=quotation.quotation_number,
+            status=quotation.status.value,
+            previous_valid_until=previous_valid_until,
+            valid_until=command.valid_until,
+        )
+
+    async def cancel(
+        self,
+        command: CancelQuotationCommand,
+    ) -> CancelQuotationResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+        role_repository = self.uow.get_repository(AbstractRoleRepository)
+
+        now = datetime.now(UTC)
+
+        quotation = await repository.get_by_id_for_update(
+            command.quotation_id,
+        )
+
+        if quotation is None:
+            raise QuotationNotFoundError(str(command.quotation_id))
+
+        if quotation.status not in (
+            QuotationStatus.DRAFT,
+            QuotationStatus.SENT,
+            QuotationStatus.EXPIRED,
+        ):
+            raise QuotationCannotBeCancelledError()
+
+        previous_status = quotation.status
+
+        quotation.status = QuotationStatus.CANCELLED
+        quotation.updated_by = command.cancelled_by
+
+        # Stop the customer's link from working.
+        revoked_count = await repository.revoke_active_access_tokens(
+            quotation.id,
+            now,
+        )
+
+        is_super_admin = await role_repository.has_role(
+            command.cancelled_by,
+            RoleType.SUPER_ADMIN.value,
+        )
+
+        if is_super_admin:
+            actor_type = ActivityActorType.SUPER_ADMIN
+        else:
+            actor_type = ActivityActorType.ADMIN
+
+        repository.create_activity(
+            QuotationActivity(
+                id=self.id_generator.generate(),
+                quotation_id=quotation.id,
+                quotation_version_id=quotation.current_version_id,
+                action=ActivityAction.CANCELLED,
+                actor_type=actor_type,
+                actor_admin_id=command.cancelled_by,
+                metadata={
+                    "previous_status": previous_status.value,
+                    "new_status": QuotationStatus.CANCELLED.value,
+                    "reason": command.reason,
+                    "revoked_access_tokens": revoked_count,
+                },
+            )
+        )
+
+        await self.uow.flush()
+
+        return CancelQuotationResult(
+            quotation_id=quotation.id,
+            quotation_number=quotation.quotation_number,
+            status=quotation.status.value,
+            previous_status=previous_status.value,
+        )
+
+    async def get_version_pdf(
+        self,
+        query: GetQuotationVersionQuery,
+    ) -> bytes:
+        quotation = await self.get_by_id(query.quotation_id)
+
+        version_result = await self.get_version(query)
+
+        renderer = QuotationPDFRenderer()
+
+        return renderer.render(
+            quotation_number=quotation.quotation_number,
+            status=quotation.status,
+            valid_until=quotation.valid_until,
+            inquiry=quotation.inquiry,
+            version=version_result.version,
+        )
+
+    async def get_access_tokens(
+        self,
+        query: GetQuotationAccessTokensQuery,
+    ) -> GetQuotationAccessTokensResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        if not await repository.quotation_exists(query.quotation_id):
+            raise QuotationNotFoundError(str(query.quotation_id))
+
+        access_tokens = await repository.get_access_tokens(query.quotation_id)
+
+        items = tuple(
+            QuotationAccessTokenItem(
+                token_id=token.id,
+                expires_at=token.expires_at,
+                last_accessed_at=token.last_accessed_at,
+                revoked_at=token.revoked_at,
+                created_at=token.created_at,
+            )
+            for token in access_tokens
+        )
+
+        return GetQuotationAccessTokensResult(
+            quotation_id=query.quotation_id,
+            items=items,
+            total_items=len(items),
+        )
+
+    async def create_access_token(
+        self,
+        command: CreateQuotationAccessTokenCommand,
+    ) -> CreateQuotationAccessTokenResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        now = datetime.now(UTC)
+
+        quotation = await repository.get_by_id_for_update(
+            command.quotation_id,
+        )
+
+        if quotation is None:
+            raise QuotationNotFoundError(str(command.quotation_id))
+
+        if quotation.status not in (QuotationStatus.SENT,):
+            raise QuotationInvalidStatusError()
+
+        if quotation.valid_until is not None and quotation.valid_until <= now:
+            raise QuotationInvalidValidUntilError()
+
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = self.token_hasher.hash_token(raw_token)
+
+        expires_at = now + timedelta(
+            days=self.settings.QUOTATION_ACCESS_TOKEN_EXPIRE_DAYS,
+        )
+
+        if quotation.valid_until is not None:
+            expires_at = min(expires_at, quotation.valid_until)
+
+        access_token = QuotationAccessToken(
+            id=self.id_generator.generate(),
+            quotation_id=quotation.id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+
+        repository.create_access_token(access_token)
+
+        repository.create_activity(
+            QuotationActivity(
+                id=self.id_generator.generate(),
+                quotation_id=quotation.id,
+                quotation_version_id=quotation.current_version_id,
+                action=ActivityAction.TOKEN_CREATED,
+                actor_type=ActivityActorType.ADMIN,
+                actor_admin_id=None,
+                metadata={
+                    "token_id": str(access_token.id),
+                    "expires_at": expires_at.isoformat(),
+                },
+            )
+        )
+
+        await self.uow.flush()
+
+        return CreateQuotationAccessTokenResult(
+            quotation_id=quotation.id,
+            token_id=access_token.id,
+            access_token=raw_token,
+            expires_at=expires_at,
+            created_at=access_token.created_at or now,
+        )
+
+    async def revoke_access_token(
+        self,
+        command: RevokeQuotationAccessTokenCommand,
+    ) -> None:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        if not await repository.quotation_exists(command.quotation_id):
+            raise QuotationNotFoundError(str(command.quotation_id))
+
+        now = datetime.now(UTC)
+
+        revoked = await repository.revoke_access_token(
+            quotation_id=command.quotation_id,
+            token_id=command.token_id,
+            revoked_at=now,
+        )
+
+        if not revoked:
+            raise QuotationAccessTokenNotFoundError(str(command.token_id))
+
+        role_repository = self.uow.get_repository(AbstractRoleRepository)
+        is_super_admin = await role_repository.has_role(
+            command.revoked_by,
+            RoleType.SUPER_ADMIN.value,
+        )
+
+        actor_type = (
+            ActivityActorType.SUPER_ADMIN if is_super_admin else ActivityActorType.ADMIN
+        )
+
+        repository.create_activity(
+            QuotationActivity(
+                id=self.id_generator.generate(),
+                quotation_id=command.quotation_id,
+                action=ActivityAction.TOKEN_REVOKED,
+                actor_type=actor_type,
+                actor_admin_id=command.revoked_by,
+                metadata={"token_id": str(command.token_id)},
+            )
+        )
+
+        await self.uow.flush()
+
+    async def revoke_all_access_tokens(
+        self,
+        command: RevokeAllQuotationAccessTokensCommand,
+    ) -> None:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        if not await repository.quotation_exists(command.quotation_id):
+            raise QuotationNotFoundError(str(command.quotation_id))
+
+        revoked_count = await repository.revoke_active_access_tokens(
+            quotation_id=command.quotation_id,
+            revoked_at=datetime.now(UTC),
+        )
+
+        role_repository = self.uow.get_repository(AbstractRoleRepository)
+        is_super_admin = await role_repository.has_role(
+            command.revoked_by,
+            RoleType.SUPER_ADMIN.value,
+        )
+
+        actor_type = (
+            ActivityActorType.SUPER_ADMIN if is_super_admin else ActivityActorType.ADMIN
+        )
+
+        repository.create_activity(
+            QuotationActivity(
+                id=self.id_generator.generate(),
+                quotation_id=command.quotation_id,
+                action=ActivityAction.TOKEN_REVOKED,
+                actor_type=actor_type,
+                actor_admin_id=command.revoked_by,
+                metadata_={"revoked_tokens": revoked_count},
+            )
+        )
+
+        await self.uow.flush()

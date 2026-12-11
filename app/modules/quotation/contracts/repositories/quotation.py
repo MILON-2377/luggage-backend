@@ -8,6 +8,7 @@ from app.modules.quotation.dtos.quotation import (
     QuotationSortBy,
     SortOrder,
 )
+from app.modules.quotation.enums import QuotationStatus
 from app.modules.quotation.models.quotation import Quotation
 from app.modules.quotation.models.quotation_access_token import (
     QuotationAccessToken,
@@ -92,4 +93,76 @@ class AbstractQuotationRepository(AbstractRepository):
         sort_by: QuotationSortBy,
         sort_order: SortOrder,
     ) -> tuple[list[Quotation], int]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_quotation_stats(
+        self,
+        now: datetime,
+        expiring_before: datetime,
+    ) -> tuple[dict[QuotationStatus, int], int]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def soft_delete(
+        self,
+        quotation: Quotation,
+        deleted_at: datetime,
+    ) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_by_id_for_update_including_deleted(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> Quotation | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_by_inquiry_id(
+        self,
+        inquiry_id: uuid.UUID,
+    ) -> list[Quotation]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_versions(self, quotation_id: uuid.UUID) -> list[QuotationVersion]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def quotation_exists(self, quotation_id: uuid.UUID) -> bool:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_version_by_id(
+        self,
+        quotation_id: uuid.UUID,
+        version_id: uuid.UUID,
+    ) -> QuotationVersion | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def extend_access_tokens_expiry(
+        self,
+        quotation_id: uuid.UUID,
+        previous_valid_until: datetime | None,
+        new_valid_until: datetime,
+        token_ttl_days: int,
+    ) -> int:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_access_tokens(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> list[QuotationAccessToken]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def revoke_access_token(
+        self,
+        quotation_id: uuid.UUID,
+        token_id: uuid.UUID,
+        revoked_at: datetime,
+    ) -> bool:
         raise NotImplementedError

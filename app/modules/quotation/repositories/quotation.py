@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import Sequence, exists, func, or_, select, update
 from sqlalchemy.orm import contains_eager, joinedload, selectinload
@@ -242,3 +242,178 @@ class QuotationRepository(
             )
 
         return conditions
+
+    async def get_quotation_stats(
+        self,
+        now: datetime,
+        expiring_before: datetime,
+    ) -> tuple[dict[QuotationStatus, int], int]:
+        status_statement = (
+            select(Quotation.status, func.count())
+            .where(Quotation.deleted_at.is_(None))
+            .group_by(Quotation.status)
+        )
+
+        status_result = await self.session.execute(status_statement)
+
+        status_counts = {status: int(count) for status, count in status_result.all()}
+
+        expiring_statement = (
+            select(func.count())
+            .select_from(Quotation)
+            .where(
+                Quotation.deleted_at.is_(None),
+                Quotation.status == QuotationStatus.SENT,
+                Quotation.valid_until >= now,
+                Quotation.valid_until <= expiring_before,
+            )
+        )
+
+        expiring_result = await self.session.execute(expiring_statement)
+
+        return status_counts, int(expiring_result.scalar_one())
+
+    async def soft_delete(
+        self,
+        quotation: Quotation,
+        deleted_at: datetime,
+    ) -> None:
+        quotation.deleted_at = deleted_at
+
+    async def get_by_id_for_update_including_deleted(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> Quotation | None:
+        statement = (
+            select(Quotation).where(Quotation.id == quotation_id).with_for_update()
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    async def get_by_inquiry_id(
+        self,
+        inquiry_id: uuid.UUID,
+    ) -> list[Quotation]:
+        statement = (
+            select(Quotation)
+            .where(
+                Quotation.inquiry_id == inquiry_id,
+                Quotation.deleted_at.is_(None),
+            )
+            .options(
+                selectinload(Quotation.current_version),
+            )
+            .order_by(Quotation.created_at.desc())
+        )
+
+        result = await self.session.execute(statement)
+        return list(result.scalars().all())
+
+    async def get_versions(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> list[QuotationVersion]:
+        statement = (
+            select(QuotationVersion)
+            .where(QuotationVersion.quotation_id == quotation_id)
+            .options(selectinload(QuotationVersion.items))
+            .order_by(QuotationVersion.version_number.desc())
+        )
+        result = await self.session.execute(statement)
+        return list(result.scalars().all())
+
+    async def quotation_exists(self, quotation_id: uuid.UUID) -> bool:
+        statement = select(
+            exists().where(
+                Quotation.id == quotation_id,
+                Quotation.deleted_at.is_(None),
+            )
+        )
+        result = await self.session.execute(statement)
+        return result.scalar_one()
+
+    async def get_version_by_id(
+        self,
+        quotation_id: uuid.UUID,
+        version_id: uuid.UUID,
+    ) -> QuotationVersion | None:
+        statement = (
+            select(QuotationVersion)
+            .join(
+                Quotation,
+                Quotation.id == QuotationVersion.quotation_id,
+            )
+            .where(
+                Quotation.id == quotation_id,
+                Quotation.deleted_at.is_(None),
+                QuotationVersion.id == version_id,
+            )
+            .options(selectinload(QuotationVersion.items))
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    async def extend_access_tokens_expiry(
+        self,
+        quotation_id: uuid.UUID,
+        previous_valid_until: datetime | None,
+        new_valid_until: datetime,
+        token_ttl_days: int,
+    ) -> int:
+        if previous_valid_until is None:
+            return 0
+
+        statement = (
+            update(QuotationAccessToken)
+            .where(
+                QuotationAccessToken.quotation_id == quotation_id,
+                QuotationAccessToken.revoked_at.is_(None),
+                QuotationAccessToken.expires_at == previous_valid_until,
+            )
+            .values(
+                expires_at=func.least(
+                    QuotationAccessToken.created_at + timedelta(days=token_ttl_days),
+                    new_valid_until,
+                ),
+            )
+        )
+
+        result = await self.session.execute(statement)
+        return result.rowcount or 0
+
+    async def get_access_tokens(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> list[QuotationAccessToken]:
+        statement = (
+            select(QuotationAccessToken)
+            .where(
+                QuotationAccessToken.quotation_id == quotation_id,
+            )
+            .order_by(QuotationAccessToken.created_at.desc())
+        )
+
+        result = await self.session.execute(statement)
+        return list(result.scalars().all())
+
+    async def revoke_access_token(
+        self,
+        quotation_id: uuid.UUID,
+        token_id: uuid.UUID,
+        revoked_at: datetime,
+    ) -> bool:
+        statement = (
+            update(QuotationAccessToken)
+            .where(
+                QuotationAccessToken.id == token_id,
+                QuotationAccessToken.quotation_id == quotation_id,
+                QuotationAccessToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=revoked_at)
+            .returning(QuotationAccessToken.id)
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none() is not None

@@ -56,9 +56,41 @@ class QuotationCannotBeSentError(ConflictError):
         )
 
 
-
 class QuotationInvalidDateRangeError(ValidationError):
     error_code = "QUOTATION_INVALID_DATE_RANGE"
 
     def __init__(self) -> None:
         super().__init__("created_from must be earlier than or equal to created_to.")
+
+
+class QuotationCannotExtendValidityError(ConflictError):
+    error_code = "QUOTATION_CANNOT_EXTEND_VALIDITY"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Only sent or expired quotations can have their validity extended."
+        )
+
+
+class QuotationInvalidExtendedValidUntilError(ValidationError):
+    error_code = "QUOTATION_INVALID_EXTENDED_VALID_UNTIL"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The new validity date must be in the future "
+            "and later than the current validity date."
+        )
+
+
+class QuotationCannotBeCancelledError(ConflictError):
+    error_code = "QUOTATION_CANNOT_BE_CANCELLED"
+
+    def __init__(self) -> None:
+        super().__init__("Only draft, sent or expired quotations can be cancelled.")
+
+
+class QuotationAccessTokenNotFoundError(NotFoundError):
+    error_code = "QUOTATION_ACCESS_TOKEN_NOT_FOUND"
+
+    def __init__(self, token_id: str) -> None:
+        super().__init__(f"Quotation access token '{token_id}' was not found.")

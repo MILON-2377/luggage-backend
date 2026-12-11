@@ -220,3 +220,130 @@ class QuotationListItemResponse(BaseModel):
 
 class QuotationListResponse(PaginatedResponse[QuotationListItemResponse]):
     pass
+
+
+class QuotationStatsResponse(BaseModel):
+    model_config = ConfigDict(
+        frozen=True,
+        from_attributes=True,
+    )
+
+    total_quotations: int
+    draft_count: int
+    sent_count: int
+    accepted_count: int
+    rejected_count: int
+    expired_count: int
+    cancelled_count: int
+    expiring_within_7_days: int
+
+
+class UpdateQuotationRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    valid_until: AwareDatetime
+
+
+class UpdateQuotationResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    valid_until: AwareDatetime
+
+
+class RestoreQuotationResponse(BaseModel):
+    quotation_id: uuid.UUID
+    restored_at: AwareDatetime
+
+
+class InquiryQuotationListItemResponse(BaseModel):
+    quotation_id: uuid.UUID
+    quotation_number: str
+    status: str
+    valid_until: AwareDatetime | None
+    current_version_number: int | None
+    currency: str | None
+    total_amount: Decimal | None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+
+class GetInquiryQuotationsResponse(BaseModel):
+    inquiry_id: uuid.UUID
+    items: list[InquiryQuotationListItemResponse]
+    total_items: int
+
+
+class GetQuotationVersionsResponse(BaseModel):
+    quotation_id: uuid.UUID
+    versions: list[QuotationVersionResponse]
+    total_items: int
+
+
+class GetQuotationVersionResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    version: QuotationVersionResponse
+
+
+class ExtendQuotationValidityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    valid_until: AwareDatetime
+
+
+class ExtendQuotationValidityResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    quotation_id: uuid.UUID
+    quotation_number: str
+    status: str
+    previous_valid_until: AwareDatetime | None
+    valid_until: AwareDatetime
+
+
+class CancelQuotationRequest(BaseModel):
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        extra="forbid",
+    )
+
+    reason: str | None = Field(default=None, min_length=1, max_length=1000)
+
+
+class CancelQuotationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    quotation_id: uuid.UUID
+    quotation_number: str
+    status: str
+    previous_status: str
+
+
+class QuotationAccessTokenItemResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    token_id: uuid.UUID
+    expires_at: AwareDatetime
+    last_accessed_at: AwareDatetime | None
+    revoked_at: AwareDatetime | None
+    created_at: AwareDatetime
+
+
+class GetQuotationAccessTokensResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    items: list[QuotationAccessTokenItemResponse]
+    total_items: int
+
+
+class CreateQuotationAccessTokenResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    token_id: uuid.UUID
+    access_token: str
+    expires_at: AwareDatetime
+    created_at: AwareDatetime

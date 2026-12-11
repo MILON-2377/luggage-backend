@@ -47,3 +47,8 @@ asgi-lifespan
 jose
 
 python-jose[cryptography]
+
+
+# PDF Generation
+reportlab
+pypdf

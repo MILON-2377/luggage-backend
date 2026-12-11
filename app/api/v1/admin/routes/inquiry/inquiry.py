@@ -86,6 +86,22 @@ async def list_inquiries(
 
 
 @router.get(
+    "/summary",
+    response_model=InquirySummaryResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_inquiry_summary(
+    service: Annotated[
+        AbstractInquiryService,
+        Depends(get_inquiry_service),
+    ],
+) -> InquirySummaryResponse:
+    result = await service.get_summary()
+
+    return InquirySummaryResponse.model_validate(result)
+
+
+@router.get(
     "/{inquiry_id}",
     response_model=InquiryDetailResponse,
     status_code=status.HTTP_200_OK,
@@ -201,19 +217,3 @@ async def restore_inquiry(
     await uow.commit()
 
     return InquiryDetailResponse.model_validate(result)
-
-
-@router.get(
-    "/summary",
-    response_model=InquirySummaryResponse,
-    status_code=status.HTTP_200_OK,
-)
-async def get_inquiry_summary(
-    service: Annotated[
-        AbstractInquiryService,
-        Depends(get_inquiry_service),
-    ],
-) -> InquirySummaryResponse:
-    result = await service.get_summary()
-
-    return InquirySummaryResponse.model_validate(result)
