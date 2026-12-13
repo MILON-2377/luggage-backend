@@ -49,6 +49,11 @@ from app.modules.catalog.dtos.product import (
     ProductListCategory,
     ProductListImage,
     ProductListItem,
+    PublicProductDetailAttributeValue,
+    PublicProductDetailMedia,
+    PublicProductDetailOption,
+    PublicProductDetailResult,
+    PublicProductDetailVariant,
     PublicProductListCategory,
     PublicProductListImage,
     PublicProductListItem,
@@ -110,7 +115,10 @@ from app.modules.catalog.models.product_variant import ProductVariant
 from app.modules.catalog.repositories.public_product_sort import (
     PUBLIC_PRODUCT_SORTS,
 )
-from app.modules.catalog.services.product_image import resolve_primary_image_url
+from app.modules.catalog.services.product_image import (
+    resolve_media_url,
+    resolve_primary_image_url,
+)
 from app.modules.media.contracts.repositories.media_asset import (
     AbstractMediaAssetRepository,
 )
@@ -1366,6 +1374,128 @@ class ProductService(AbstractProductService):
             next_cursor=next_cursor,
         )
 
+    async def get_public_product(
+        self,
+        product_id: uuid.UUID,
+    ) -> PublicProductDetailResult:
+        product_repository = self.uow.get_repository(
+            AbstractProductRepository,
+        )
+
+        product = await product_repository.get_public_detail(product_id)
+        if product is None:
+            raise ProductNotFoundError(product_id)
+
+        attribute_values = tuple(
+            self._build_public_attribute_value(value)
+            for value in sorted(
+                product.attribute_values,
+                key=lambda item: (item.display_order, str(item.id)),
+            )
+        )
+
+        variants = tuple(
+            PublicProductDetailVariant(
+                id=variant.id,
+                sku=variant.sku,
+                name=variant.name,
+                variant_type=variant.variant_type,
+                variant_value=variant.variant_value,
+                additional_price=variant.additional_price,
+                currency=variant.currency,
+                display_order=variant.display_order,
+            )
+            for variant in sorted(
+                product.variants,
+                key=lambda item: (item.display_order, str(item.id)),
+            )
+        )
+
+        media = tuple(
+            PublicProductDetailMedia(
+                id=item.id,
+                media_asset_id=item.media_asset_id,
+                media_role=item.media_role,
+                display_order=item.display_order,
+                url=url,
+            )
+            for item in sorted(
+                product.media,
+                key=lambda item: (
+                    item.media_role.value,
+                    item.display_order,
+                    str(item.id),
+                ),
+            )
+            if (url := resolve_media_url(item)) is not None
+        )
+
+        return PublicProductDetailResult(
+            product_id=product.id,
+            category=PublicProductListCategory(
+                category_id=product.category.id,
+                name=product.category.name,
+                slug=product.category.slug,
+            ),
+            product_code=product.product_code,
+            name=product.name,
+            slug=product.slug,
+            short_description=product.short_description,
+            description=product.description,
+            starting_price=product.starting_price,
+            currency=product.currency,
+            minimum_order_quantity=product.minimum_order_quantity,
+            is_featured=product.is_featured,
+            published_at=product.published_at,
+            attribute_values=attribute_values,
+            variants=variants,
+            media=media,
+        )
+
+    @staticmethod
+    def _build_public_attribute_value(
+        value: ProductAttributeValue,
+    ) -> PublicProductDetailAttributeValue:
+        attribute = value.attribute
+
+        option = (
+            PublicProductDetailOption(
+                option_id=value.option.id,
+                label=value.option.label,
+                value=value.option.value,
+            )
+            if value.option is not None
+            else None
+        )
+
+        selected_options = tuple(
+            PublicProductDetailOption(
+                option_id=selected.option.id,
+                label=selected.option.label,
+                value=selected.option.value,
+            )
+            for selected in sorted(
+                value.selected_options,
+                key=lambda item: str(item.option_id),
+            )
+        )
+
+        return PublicProductDetailAttributeValue(
+            id=value.id,
+            attribute_id=value.attribute_id,
+            attribute_name=attribute.name if attribute else None,
+            attribute_slug=attribute.slug if attribute else None,
+            attribute_data_type=attribute.data_type.value if attribute else None,
+            attribute_unit=attribute.unit if attribute else None,
+            is_custom=value.is_custom,
+            custom_attribute_name=value.custom_attribute_name,
+            custom_attribute_unit=value.custom_attribute_unit,
+            value=value.value,
+            display_order=value.display_order,
+            option=option,
+            selected_options=selected_options,
+        )
+
     async def publish(
         self,
         product_id: uuid.UUID,
@@ -1602,7 +1732,6 @@ class ProductService(AbstractProductService):
         await self.uow.flush()
 
         return await self.get_by_id(product.id)
-
 
     async def bulk_publish(
         self,

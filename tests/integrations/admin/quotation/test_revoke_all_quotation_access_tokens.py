@@ -9,7 +9,7 @@ from app.modules.quotation.models.quotation_access_token import (
     QuotationAccessToken,
 )
 from app.modules.quotation.models.quotation_activity import QuotationActivity
-from tests.integrations.quotation.conftest import QUOTATIONS_URL
+from tests.integrations.admin.quotation.conftest import QUOTATIONS_URL
 
 
 def _version_payload() -> dict:

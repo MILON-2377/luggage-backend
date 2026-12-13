@@ -8,12 +8,8 @@ from app.modules.quotation.repositories.quotation import QuotationRepository
 def register_quotation_repositories(
     uow: AbstractUnitOfWork,
 ) -> None:
-    session = uow.session
-
-    repositories = ((AbstractQuotationRepository, QuotationRepository),)
-
-    for contract, implementation in repositories:
+    if not uow.has_repository(AbstractQuotationRepository):
         uow.register_repository(
-            contract,
-            implementation(session),
+            AbstractQuotationRepository,
+            QuotationRepository(uow.session),
         )

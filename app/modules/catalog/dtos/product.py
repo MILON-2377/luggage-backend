@@ -325,8 +325,6 @@ class ProductDetailResult:
     media: tuple[ProductDetailMediaItem, ...]
 
 
-
-
 @dataclass(frozen=True, slots=True)
 class ProductLifecycleCommand:
     product_ids: tuple[uuid.UUID, ...]
@@ -340,3 +338,70 @@ class ProductLifecycleItemResult:
     status: RecordStatus | None = None
     error_code: str | None = None
     error_message: str | None = None
+
+
+# app/modules/catalog/dtos/product.py  (add at the end of the file)
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProductDetailOption:
+    option_id: uuid.UUID
+    label: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProductDetailAttributeValue:
+    id: uuid.UUID
+    attribute_id: uuid.UUID | None
+    attribute_name: str | None
+    attribute_slug: str | None
+    attribute_data_type: str | None
+    attribute_unit: str | None
+    is_custom: bool
+    custom_attribute_name: str | None
+    custom_attribute_unit: str | None
+    value: str
+    display_order: int
+    option: PublicProductDetailOption | None
+    selected_options: tuple[PublicProductDetailOption, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProductDetailVariant:
+    id: uuid.UUID
+    sku: str
+    name: str
+    variant_type: str
+    variant_value: str
+    additional_price: Decimal
+    currency: str | None
+    display_order: int
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProductDetailMedia:
+    id: uuid.UUID
+    media_asset_id: uuid.UUID
+    media_role: ProductMediaRole
+    display_order: int
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class PublicProductDetailResult:
+    product_id: uuid.UUID
+    category: PublicProductListCategory
+    product_code: str
+    name: str
+    slug: str
+    short_description: str | None
+    description: str | None
+    starting_price: Decimal | None
+    currency: str | None
+    minimum_order_quantity: int
+    is_featured: bool
+    published_at: datetime | None
+    attribute_values: tuple[PublicProductDetailAttributeValue, ...]
+    variants: tuple[PublicProductDetailVariant, ...]
+    media: tuple[PublicProductDetailMedia, ...]

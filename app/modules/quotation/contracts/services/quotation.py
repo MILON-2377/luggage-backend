@@ -20,6 +20,8 @@ from app.modules.quotation.dtos.quotation import (
     GetInquiryQuotationsResult,
     GetQuotationAccessTokensQuery,
     GetQuotationAccessTokensResult,
+    GetQuotationActivitiesQuery,
+    GetQuotationActivitiesResult,
     GetQuotationDetailResult,
     GetQuotationVersionQuery,
     GetQuotationVersionResult,
@@ -189,4 +191,12 @@ class AbstractQuotationService(AbstractService):
         self,
         command: RevokeAllQuotationAccessTokensCommand,
     ) -> None:
+        raise NotImplementedError
+
+
+    @abstractmethod
+    async def get_activities(
+        self,
+        query: GetQuotationActivitiesQuery,
+    ) -> GetQuotationActivitiesResult:
         raise NotImplementedError

@@ -137,6 +137,38 @@ def _public_primary_media_load_options():
     )
 
 
+def _public_detail_load_options():
+    return (
+        contains_eager(Product.category),
+        selectinload(Product.attribute_values).options(
+            joinedload(ProductAttributeValue.attribute),
+            joinedload(ProductAttributeValue.option),
+            selectinload(ProductAttributeValue.selected_options).joinedload(
+                ProductAttributeValueOption.option
+            ),
+        ),
+        selectinload(
+            Product.variants.and_(
+                ProductVariant.deleted_at.is_(None),
+                ProductVariant.status == RecordStatus.PUBLISHED,
+            ),
+        ),
+        selectinload(Product.media)
+        .joinedload(
+            ProductMedia.media_asset.and_(MediaAsset.status == MediaStatus.READY),
+        )
+        .selectinload(
+            MediaAsset.files.and_(MediaFile.file_role == MediaFileRole.ORIGINAL),
+        )
+        .selectinload(
+            MediaFile.storage_locations.and_(
+                MediaStorageLocation.is_primary.is_(True),
+                MediaStorageLocation.status == StorageLocationStatus.READY,
+            ),
+        ),
+    )
+
+
 class ProductRepository(
     BaseRepository[Product],
     AbstractProductRepository,
@@ -412,6 +444,26 @@ class ProductRepository(
                 Product.deleted_at.is_(None),
             )
             .options(*_admin_detail_load_options())
+        )
+
+        result = await self.session.execute(statement)
+        return result.unique().scalar_one_or_none()
+
+    async def get_public_detail(
+        self,
+        product_id: uuid.UUID,
+    ) -> Product | None:
+        statement = (
+            select(Product)
+            .join(ProductCategory, ProductCategory.id == Product.category_id)
+            .where(
+                Product.id == product_id,
+                Product.status == RecordStatus.PUBLISHED,
+                Product.deleted_at.is_(None),
+                ProductCategory.status == ProductCategoryStatus.ACTIVE,
+                ProductCategory.deleted_at.is_(None),
+            )
+            .options(*_public_detail_load_options())
         )
 
         result = await self.session.execute(statement)

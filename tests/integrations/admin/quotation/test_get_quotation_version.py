@@ -3,7 +3,7 @@ import uuid
 import pytest
 from httpx import AsyncClient
 
-from tests.integrations.quotation.conftest import QUOTATIONS_URL
+from tests.integrations.admin.quotation.conftest import QUOTATIONS_URL
 
 
 class TestGetQuotationVersion:

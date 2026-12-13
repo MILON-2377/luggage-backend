@@ -403,3 +403,25 @@ class RevokeQuotationAccessTokenCommand:
 class RevokeAllQuotationAccessTokensCommand:
     quotation_id: uuid.UUID
     revoked_by: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class GetQuotationActivitiesQuery:
+    quotation_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class QuotationActivityItem:
+    activity_id: uuid.UUID
+    action: str
+    actor_type: str
+    actor_admin_id: uuid.UUID | None
+    metadata: dict | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class GetQuotationActivitiesResult:
+    quotation_id: uuid.UUID
+    items: tuple[QuotationActivityItem, ...]
+    total_items: int

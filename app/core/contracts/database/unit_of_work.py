@@ -9,11 +9,10 @@ RepositoryT = TypeVar("RepositoryT", bound=AbstractRepository)
 
 class AbstractUnitOfWork(ABC):
     @abstractmethod
-    def register_repository(
+    def has_repository(
         self,
-        repository_type: type[RepositoryT],
-        repository: RepositoryT,
-    ) -> None:
+        repository_type: type[AbstractRepository],
+    ) -> bool:
         raise NotImplementedError
 
     @abstractmethod

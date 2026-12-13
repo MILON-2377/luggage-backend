@@ -1,7 +1,15 @@
 import uuid
+from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Response,
+    status,
+)
 from pydantic import AwareDatetime
 
 from app.core.contracts.database.unit_of_work import AbstractUnitOfWork
@@ -23,6 +31,7 @@ from app.modules.quotation.dtos.quotation import (
     ExtendQuotationValidityCommand,
     GetInquiryQuotationsQuery,
     GetQuotationAccessTokensQuery,
+    GetQuotationActivitiesQuery,
     GetQuotationVersionQuery,
     GetQuotationVersionsQuery,
     QuotationSortBy,
@@ -41,16 +50,19 @@ from app.modules.quotation.schemas.quotation import (
     CreateQuotationAccessTokenResponse,
     CreateQuotationRequest,
     CreateQuotationResponse,
+    CreateQuotationVersionItemRequest,
     CreateQuotationVersionRequest,
     CreateQuotationVersionResponse,
     ExtendQuotationValidityRequest,
     ExtendQuotationValidityResponse,
     GetInquiryQuotationsResponse,
     GetQuotationAccessTokensResponse,
+    GetQuotationActivitiesResponse,
     GetQuotationVersionResponse,
     GetQuotationVersionsResponse,
     InquiryQuotationListItemResponse,
     QuotationAccessTokenItemResponse,
+    QuotationActivityItemResponse,
     QuotationDetailResponse,
     QuotationItemResponse,
     QuotationListItemResponse,
@@ -66,6 +78,25 @@ from app.modules.quotation.schemas.quotation import (
 )
 
 router = APIRouter(prefix="/quotations")
+
+
+def _to_item_commands(
+    items: Sequence[CreateQuotationVersionItemRequest],
+) -> tuple[CreateQuotationVersionItemCommand, ...]:
+    return tuple(
+        CreateQuotationVersionItemCommand(
+            product_id=item.product_id,
+            product_variant_id=item.product_variant_id,
+            product_name=item.product_name,
+            product_code=item.product_code,
+            description=item.description,
+            quantity=item.quantity,
+            unit_price=item.unit_price,
+            discount_amount=item.discount_amount,
+            specifications=item.specifications,
+        )
+        for item in items
+    )
 
 
 @router.get(
@@ -93,6 +124,8 @@ async def list_quotations(
     sort_by: QuotationSortBy = "created_at",
     sort_order: SortOrder = "desc",
 ) -> QuotationListResponse:
+
+
     result = await service.list_quotations(
         page=pagination.page,
         page_size=pagination.page_size,
@@ -706,3 +739,31 @@ async def revoke_all_quotation_access_tokens(
     )
     await uow.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{quotation_id}/activity",
+    response_model=GetQuotationActivitiesResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_quotation_activities(
+    quotation_id: uuid.UUID,
+    admin: CurrentAdmin,
+    service: Annotated[
+        AbstractQuotationService,
+        Depends(get_quotation_service),
+    ],
+) -> GetQuotationActivitiesResponse:
+    result = await service.get_activities(
+        GetQuotationActivitiesQuery(
+            quotation_id=quotation_id,
+        )
+    )
+
+    return GetQuotationActivitiesResponse(
+        quotation_id=result.quotation_id,
+        items=[
+            QuotationActivityItemResponse.model_validate(item) for item in result.items
+        ],
+        total_items=result.total_items,
+    )

@@ -12,7 +12,7 @@ from app.modules.quotation.models import (
     QuotationAccessToken,
     QuotationActivity,
 )
-from tests.integrations.quotation.conftest import QUOTATIONS_URL
+from tests.integrations.admin.quotation.conftest import QUOTATIONS_URL
 
 
 def _version_payload() -> dict:

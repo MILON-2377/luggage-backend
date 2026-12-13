@@ -82,7 +82,8 @@ def register_catalog_repositories(
     )
 
     for contract, implementation in repositories:
-        uow.register_repository(
-            contract,
-            implementation(session),
-        )
+        if not uow.has_repository(contract):
+            uow.register_repository(
+                contract,
+                implementation(session),
+            )

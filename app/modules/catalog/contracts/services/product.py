@@ -11,6 +11,7 @@ from app.modules.catalog.dtos.product import (
     ProductDetailResult,
     ProductLifecycleCommand,
     ProductLifecycleItemResult,
+    PublicProductDetailResult,
     UpdateProductCommand,
     UpdateProductResult,
 )
@@ -118,4 +119,11 @@ class AbstractProductService(ABC):
         self,
         command: ProductLifecycleCommand,
     ) -> tuple[ProductLifecycleItemResult, ...]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_public_product(
+        self,
+        product_id: uuid.UUID,
+    ) -> PublicProductDetailResult:
         raise NotImplementedError

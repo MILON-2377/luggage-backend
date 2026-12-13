@@ -40,6 +40,8 @@ from app.modules.quotation.dtos.quotation import (
     GetInquiryQuotationsResult,
     GetQuotationAccessTokensQuery,
     GetQuotationAccessTokensResult,
+    GetQuotationActivitiesQuery,
+    GetQuotationActivitiesResult,
     GetQuotationDetailResult,
     GetQuotationVersionQuery,
     GetQuotationVersionResult,
@@ -47,6 +49,7 @@ from app.modules.quotation.dtos.quotation import (
     GetQuotationVersionsResult,
     InquiryQuotationListItem,
     QuotationAccessTokenItem,
+    QuotationActivityItem,
     QuotationInquiryResult,
     QuotationItemResult,
     QuotationListFilters,
@@ -536,7 +539,7 @@ class QuotationService(AbstractQuotationService):
                 action=action,
                 actor_type=actor_type,
                 actor_admin_id=command.sent_by,
-                metadata={
+                metadata_={
                     "previous_status": previous_status.value,
                     "new_status": QuotationStatus.SENT.value,
                     "revoked_previous_tokens": revoked_count,
@@ -739,7 +742,7 @@ class QuotationService(AbstractQuotationService):
                 action=ActivityAction.DELETED,
                 actor_type=actor_type,
                 actor_admin_id=command.deleted_by,
-                metadata={
+                metadata_={
                     "revoked_access_tokens": revoked_tokens,
                 },
             )
@@ -791,7 +794,7 @@ class QuotationService(AbstractQuotationService):
                     action=ActivityAction.RESTORED,
                     actor_type=actor_type,
                     actor_admin_id=command.restored_by,
-                    metadata={},
+                    metadata_={},
                 )
             )
 
@@ -817,7 +820,7 @@ class QuotationService(AbstractQuotationService):
             InquiryQuotationListItem(
                 quotation_id=quotation.id,
                 quotation_number=quotation.quotation_number,
-                status=quotation.status,
+                status=quotation.status.value,
                 valid_until=quotation.valid_until,
                 current_version_number=(
                     quotation.current_version.version_number
@@ -1014,7 +1017,7 @@ class QuotationService(AbstractQuotationService):
                 action=ActivityAction.VALIDITY_EXTENDED,
                 actor_type=actor_type,
                 actor_admin_id=command.extended_by,
-                metadata={
+                metadata_={
                     "previous_status": previous_status.value,
                     "new_status": quotation.status.value,
                     "previous_valid_until": (
@@ -1090,7 +1093,7 @@ class QuotationService(AbstractQuotationService):
                 action=ActivityAction.CANCELLED,
                 actor_type=actor_type,
                 actor_admin_id=command.cancelled_by,
-                metadata={
+                metadata_={
                     "previous_status": previous_status.value,
                     "new_status": QuotationStatus.CANCELLED.value,
                     "reason": command.reason,
@@ -1159,6 +1162,7 @@ class QuotationService(AbstractQuotationService):
         command: CreateQuotationAccessTokenCommand,
     ) -> CreateQuotationAccessTokenResult:
         repository = self.uow.get_repository(AbstractQuotationRepository)
+        role_repository = self.uow.get_repository(AbstractRoleRepository)
 
         now = datetime.now(UTC)
 
@@ -1169,7 +1173,7 @@ class QuotationService(AbstractQuotationService):
         if quotation is None:
             raise QuotationNotFoundError(str(command.quotation_id))
 
-        if quotation.status not in (QuotationStatus.SENT,):
+        if quotation.status != QuotationStatus.SENT:
             raise QuotationInvalidStatusError()
 
         if quotation.valid_until is not None and quotation.valid_until <= now:
@@ -1194,15 +1198,24 @@ class QuotationService(AbstractQuotationService):
 
         repository.create_access_token(access_token)
 
+        is_super_admin = await role_repository.has_role(
+            command.created_by,
+            RoleType.SUPER_ADMIN.value,
+        )
+
+        actor_type = (
+            ActivityActorType.SUPER_ADMIN if is_super_admin else ActivityActorType.ADMIN
+        )
+
         repository.create_activity(
             QuotationActivity(
                 id=self.id_generator.generate(),
                 quotation_id=quotation.id,
                 quotation_version_id=quotation.current_version_id,
                 action=ActivityAction.TOKEN_CREATED,
-                actor_type=ActivityActorType.ADMIN,
-                actor_admin_id=None,
-                metadata={
+                actor_type=actor_type,
+                actor_admin_id=command.created_by,
+                metadata_={
                     "token_id": str(access_token.id),
                     "expires_at": expires_at.isoformat(),
                 },
@@ -1256,7 +1269,7 @@ class QuotationService(AbstractQuotationService):
                 action=ActivityAction.TOKEN_REVOKED,
                 actor_type=actor_type,
                 actor_admin_id=command.revoked_by,
-                metadata={"token_id": str(command.token_id)},
+                metadata_={"token_id": str(command.token_id)},
             )
         )
 
@@ -1298,3 +1311,32 @@ class QuotationService(AbstractQuotationService):
         )
 
         await self.uow.flush()
+
+    async def get_activities(
+        self,
+        query: GetQuotationActivitiesQuery,
+    ) -> GetQuotationActivitiesResult:
+        repository = self.uow.get_repository(AbstractQuotationRepository)
+
+        if not await repository.quotation_exists(query.quotation_id):
+            raise QuotationNotFoundError(str(query.quotation_id))
+
+        activities = await repository.get_activities(query.quotation_id)
+
+        items = tuple(
+            QuotationActivityItem(
+                activity_id=activity.id,
+                action=activity.action.value,
+                actor_type=activity.actor_type.value,
+                actor_admin_id=activity.actor_admin_id,
+                metadata=activity.metadata_,
+                created_at=activity.created_at,
+            )
+            for activity in activities
+        )
+
+        return GetQuotationActivitiesResult(
+            quotation_id=query.quotation_id,
+            items=items,
+            total_items=len(items),
+        )

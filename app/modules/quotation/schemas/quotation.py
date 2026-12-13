@@ -1,8 +1,9 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from pydantic import (
+    AliasChoices,  # new
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -12,6 +13,17 @@ from pydantic import (
 )
 
 from app.core.pagination.schemas import PaginatedResponse
+from app.modules.quotation.enums import QuotationStatus  # new
+
+MAX_TEXT_LENGTH = 5000
+MAX_TERMS_LENGTH = 2000
+MAX_ITEMS_PER_VERSION = 200
+
+
+def _ensure_future(value: datetime | None) -> datetime | None:
+    if value is not None and value <= datetime.now(UTC):
+        raise ValueError("valid_until must be in the future")
+    return value
 
 
 class CreateQuotationRequest(BaseModel):
@@ -21,13 +33,14 @@ class CreateQuotationRequest(BaseModel):
     valid_until: AwareDatetime | None = None
 
 
+
 class CreateQuotationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     quotation_id: uuid.UUID
     inquiry_id: uuid.UUID
     quotation_number: str
-    status: str
+    status: QuotationStatus
     valid_until: AwareDatetime | None
 
 
@@ -85,7 +98,7 @@ class QuotationDetailResponse(BaseModel):
     quotation_id: uuid.UUID
     inquiry: QuotationInquiryResponse
     quotation_number: str
-    status: str
+    status: QuotationStatus
     valid_until: AwareDatetime | None
     current_version: QuotationVersionResponse | None
     created_at: AwareDatetime
@@ -93,13 +106,17 @@ class QuotationDetailResponse(BaseModel):
 
 
 class CreateQuotationVersionItemRequest(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        str_strip_whitespace=True,  # new
+    )
 
     product_id: uuid.UUID | None = None
     product_variant_id: uuid.UUID | None = None
     product_name: str = Field(min_length=1, max_length=255)
     product_code: str | None = Field(default=None, max_length=100)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     quantity: int = Field(gt=0)
     unit_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     discount_amount: Decimal = Field(
@@ -110,15 +127,10 @@ class CreateQuotationVersionItemRequest(BaseModel):
     )
     specifications: dict | None = None
 
-    @field_validator("product_name")
-    @classmethod
-    def _normalize_product_name(cls, value: str) -> str:
-        return value.strip()
-
     @field_validator("product_code")
     @classmethod
     def _normalize_product_code(cls, value: str | None) -> str | None:
-        return value.strip() or None if value is not None else None
+        return value or None
 
     @model_validator(mode="after")
     def _validate_item(self):
@@ -127,15 +139,23 @@ class CreateQuotationVersionItemRequest(BaseModel):
                 "product_id is required when product_variant_id is provided"
             )
 
-        if self.discount_amount > self.quantity * self.unit_price:
+        if self.discount_amount > self.item_subtotal:
             raise ValueError("discount_amount cannot exceed the item subtotal")
 
         return self
 
+    @property
+    def item_subtotal(self) -> Decimal:
+        return self.quantity * self.unit_price
 
 class CreateQuotationVersionRequest(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
 
+    currency: str = Field(default="USD", min_length=3, max_length=3)
     discount_amount: Decimal = Field(
         default=Decimal("0.00"),
         ge=0,
@@ -154,17 +174,19 @@ class CreateQuotationVersionRequest(BaseModel):
         max_digits=12,
         decimal_places=2,
     )
-    currency: str = Field(min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
-    payment_terms: str | None = None
-    delivery_terms: str | None = None
-    notes: str | None = None
-    items: list[CreateQuotationVersionItemRequest] = Field(min_length=1)
 
-    @field_validator("currency")
+    payment_terms: str | None = Field(default=None, max_length=MAX_TERMS_LENGTH)
+    delivery_terms: str | None = Field(default=None, max_length=MAX_TERMS_LENGTH)
+    notes: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    items: list[CreateQuotationVersionItemRequest] = Field(
+        min_length=1,
+        max_length=MAX_ITEMS_PER_VERSION,
+    )
+
+    @field_validator("currency", mode="before")
     @classmethod
-    def _normalize_currency(cls, value: str) -> str:
-        return value.strip().upper()
-
+    def _normalize_currency(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
 
 class CreateQuotationVersionResponse(BaseModel):
     model_config = ConfigDict(frozen=True, from_attributes=True)
@@ -194,7 +216,7 @@ class SendQuotationResponse(BaseModel):
     quotation_id: uuid.UUID
     quotation_number: str
     recipient_email: str
-    status: str
+    status: QuotationStatus
     access_url: str
     expires_at: AwareDatetime
 
@@ -204,18 +226,18 @@ class QuotationListItemResponse(BaseModel):
 
     quotation_id: uuid.UUID
     quotation_number: str
-    status: str
+    status: QuotationStatus
     inquiry_id: uuid.UUID
     inquiry_number: str
     customer_name: str
     company_name: str | None
-    valid_until: datetime | None
+    valid_until: AwareDatetime | None
     current_version_number: int | None
     currency: str | None
     total_amount: Decimal | None
-    created_at: datetime
-    updated_at: datetime
-    deleted_at: datetime | None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    deleted_at: AwareDatetime | None
 
 
 class QuotationListResponse(PaginatedResponse[QuotationListItemResponse]):
@@ -243,6 +265,8 @@ class UpdateQuotationRequest(BaseModel):
 
     valid_until: AwareDatetime
 
+    
+
 
 class UpdateQuotationResponse(BaseModel):
     model_config = ConfigDict(frozen=True, from_attributes=True)
@@ -252,14 +276,16 @@ class UpdateQuotationResponse(BaseModel):
 
 
 class RestoreQuotationResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
     quotation_id: uuid.UUID
     restored_at: AwareDatetime
 
 
 class InquiryQuotationListItemResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
     quotation_id: uuid.UUID
     quotation_number: str
-    status: str
+    status: QuotationStatus
     valid_until: AwareDatetime | None
     current_version_number: int | None
     currency: str | None
@@ -269,12 +295,14 @@ class InquiryQuotationListItemResponse(BaseModel):
 
 
 class GetInquiryQuotationsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
     inquiry_id: uuid.UUID
     items: list[InquiryQuotationListItemResponse]
     total_items: int
 
 
 class GetQuotationVersionsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
     quotation_id: uuid.UUID
     versions: list[QuotationVersionResponse]
     total_items: int
@@ -288,9 +316,11 @@ class GetQuotationVersionResponse(BaseModel):
 
 
 class ExtendQuotationValidityRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
 
     valid_until: AwareDatetime
+
+    
 
 
 class ExtendQuotationValidityResponse(BaseModel):
@@ -298,7 +328,7 @@ class ExtendQuotationValidityResponse(BaseModel):
 
     quotation_id: uuid.UUID
     quotation_number: str
-    status: str
+    status: QuotationStatus
     previous_valid_until: AwareDatetime | None
     valid_until: AwareDatetime
 
@@ -317,7 +347,7 @@ class CancelQuotationResponse(BaseModel):
 
     quotation_id: uuid.UUID
     quotation_number: str
-    status: str
+    status: QuotationStatus
     previous_status: str
 
 
@@ -347,3 +377,25 @@ class CreateQuotationAccessTokenResponse(BaseModel):
     access_token: str
     expires_at: AwareDatetime
     created_at: AwareDatetime
+
+
+class QuotationActivityItemResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    activity_id: uuid.UUID
+    action: str
+    actor_type: str
+    actor_admin_id: uuid.UUID | None
+    metadata: dict | None = Field(
+        default=None,
+        validation_alias=AliasChoices("metadata_", "metadata"),
+    )
+    created_at: AwareDatetime
+
+
+class GetQuotationActivitiesResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    items: list[QuotationActivityItemResponse]
+    total_items: int

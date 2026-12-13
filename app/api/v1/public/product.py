@@ -11,6 +11,7 @@ from app.modules.catalog.dependencies.product import get_product_service
 from app.modules.catalog.dtos.product import ListPublicProductsQuery
 from app.modules.catalog.enums import PublicProductSort
 from app.modules.catalog.schemas.public_product import (
+    PublicProductDetailResponse,
     PublicProductListItemResponse,
     PublicProductListResponse,
 )
@@ -81,3 +82,24 @@ async def list_public_products(
         has_next=result.has_next,
         next_cursor=result.next_cursor,
     )
+
+
+@router.get(
+    "/{product_id}",
+    response_model=PublicProductDetailResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit(RateLimitPolicyName.PUBLIC_API))],
+)
+async def get_public_product(
+    product_id: uuid.UUID,
+    response: Response,
+    service: Annotated[
+        AbstractProductService,
+        Depends(get_product_service),
+    ],
+) -> PublicProductDetailResponse:
+    result = await service.get_public_product(product_id)
+
+    response.headers["Cache-Control"] = "public, max-age=60"
+
+    return PublicProductDetailResponse.model_validate(result)

@@ -16,10 +16,17 @@ from app.modules.quotation.dtos.quotation import (
 )
 from app.modules.quotation.enums import QuotationStatus
 from app.modules.quotation.models.quotation import Quotation
+from app.modules.quotation.models.quotation_acceptance import (
+    QuotationAcceptance,
+)
 from app.modules.quotation.models.quotation_access_token import (
     QuotationAccessToken,
 )
 from app.modules.quotation.models.quotation_activity import QuotationActivity
+from app.modules.quotation.models.quotation_change_request import (
+    QuotationChangeRequest,
+)
+from app.modules.quotation.models.quotation_rejection import QuotationRejection
 from app.modules.quotation.models.quotation_version import QuotationVersion
 
 QUOTATION_NUMBER_SEQUENCE = Sequence("quotation_number_seq")
@@ -35,6 +42,24 @@ class QuotationRepository(
 ):
     def create(self, quotation: Quotation) -> None:
         self.session.add(quotation)
+
+    def create_acceptance(
+        self,
+        acceptance: QuotationAcceptance,
+    ) -> None:
+        self.session.add(acceptance)
+
+    def create_rejection(
+        self,
+        rejection: QuotationRejection,
+    ) -> None:
+        self.session.add(rejection)
+
+    def create_change_request(
+        self,
+        change_request: QuotationChangeRequest,
+    ) -> None:
+        self.session.add(change_request)
 
     async def get_next_quotation_sequence(self) -> int:
         result = await self.session.execute(
@@ -53,7 +78,6 @@ class QuotationRepository(
         return bool(result.scalar_one())
 
     async def get_by_id_with_details(self, quotation_id: uuid.UUID) -> Quotation | None:
-
         statement = (
             select(Quotation)
             .options(
@@ -331,7 +355,7 @@ class QuotationRepository(
             )
         )
         result = await self.session.execute(statement)
-        return result.scalar_one()
+        return bool(result.scalar_one())
 
     async def get_version_by_id(
         self,
@@ -417,3 +441,88 @@ class QuotationRepository(
 
         result = await self.session.execute(statement)
         return result.scalar_one_or_none() is not None
+
+    async def get_activities(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> list[QuotationActivity]:
+        statement = (
+            select(QuotationActivity)
+            .where(
+                QuotationActivity.quotation_id == quotation_id,
+            )
+            .order_by(
+                QuotationActivity.created_at.desc(),
+                QuotationActivity.id.desc(),
+            )
+        )
+
+        result = await self.session.execute(statement)
+        return list(result.scalars().all())
+
+    async def get_access_token_with_quotation(
+        self,
+        token_hash: str,
+    ) -> QuotationAccessToken | None:
+        statement = (
+            select(QuotationAccessToken)
+            .join(QuotationAccessToken.quotation)
+            .where(
+                QuotationAccessToken.token_hash == token_hash,
+                Quotation.deleted_at.is_(None),
+            )
+            .options(
+                selectinload(QuotationAccessToken.quotation).options(
+                    selectinload(Quotation.inquiry),
+                    selectinload(Quotation.current_version).selectinload(
+                        QuotationVersion.items
+                    ),
+                )
+            )
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    async def get_access_token_with_quotation_for_update(
+        self,
+        token_hash: str,
+    ) -> QuotationAccessToken | None:
+        statement = (
+            select(QuotationAccessToken)
+            .join(QuotationAccessToken.quotation)
+            .where(
+                QuotationAccessToken.token_hash == token_hash,
+                Quotation.deleted_at.is_(None),
+            )
+            .options(
+                selectinload(QuotationAccessToken.quotation).options(
+                    selectinload(Quotation.inquiry),
+                    selectinload(Quotation.current_version).selectinload(
+                        QuotationVersion.items
+                    ),
+                )
+            )
+            .with_for_update(of=Quotation)
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    async def get_change_requests(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> list[QuotationChangeRequest]:
+        statement = (
+            select(QuotationChangeRequest)
+            .where(
+                QuotationChangeRequest.quotation_id == quotation_id,
+            )
+            .order_by(
+                QuotationChangeRequest.created_at.desc(),
+                QuotationChangeRequest.id.desc(),
+            )
+        )
+
+        result = await self.session.execute(statement)
+        return list(result.scalars().all())

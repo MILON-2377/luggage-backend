@@ -10,10 +10,17 @@ from app.modules.quotation.dtos.quotation import (
 )
 from app.modules.quotation.enums import QuotationStatus
 from app.modules.quotation.models.quotation import Quotation
+from app.modules.quotation.models.quotation_acceptance import (
+    QuotationAcceptance,
+)
 from app.modules.quotation.models.quotation_access_token import (
     QuotationAccessToken,
 )
 from app.modules.quotation.models.quotation_activity import QuotationActivity
+from app.modules.quotation.models.quotation_change_request import (
+    QuotationChangeRequest,
+)
+from app.modules.quotation.models.quotation_rejection import QuotationRejection
 from app.modules.quotation.models.quotation_version import QuotationVersion
 
 
@@ -165,4 +172,47 @@ class AbstractQuotationRepository(AbstractRepository):
         token_id: uuid.UUID,
         revoked_at: datetime,
     ) -> bool:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_access_token_with_quotation(
+        self,
+        token_hash: str,
+    ) -> QuotationAccessToken | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_access_token_with_quotation_for_update(
+        self,
+        token_hash: str,
+    ) -> QuotationAccessToken | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def create_acceptance(
+        self,
+        acceptance: QuotationAcceptance,
+    ) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def create_rejection(
+        self,
+        rejection: QuotationRejection,
+    ) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def create_change_request(
+        self,
+        change_request: QuotationChangeRequest,
+    ) -> None:
+        raise NotImplementedError
+
+
+    @abstractmethod
+    async def get_change_requests(
+        self,
+        quotation_id: uuid.UUID,
+    ) -> list[QuotationChangeRequest]:
         raise NotImplementedError

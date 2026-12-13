@@ -118,16 +118,15 @@ class AbstractProductRepository(AbstractRepository):
     ) -> tuple[list[Product], int]:
         raise NotImplementedError
 
-    # @abstractmethod
-    # async def get_public_page(
-    #     self,
-    #     query: ListPublicProductsQuery,
-    #     cursor: CursorPayload | None,
-    # ) -> list[Product]:
-    #     raise NotImplementedError
-
     @abstractmethod
     async def get_admin_detail(
+        self,
+        product_id: uuid.UUID,
+    ) -> Product | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_public_detail(
         self,
         product_id: uuid.UUID,
     ) -> Product | None:
