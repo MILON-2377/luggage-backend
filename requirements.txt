@@ -1,3 +1,4 @@
+
 # Web Framework
 fastapi
 uvicorn[standard]
@@ -20,6 +21,7 @@ PyJWT[crypto]
 pyotp
 webauthn
 cryptography
+python-jose[cryptography]
 
 # Media Storage
 cloudinary
@@ -34,24 +36,9 @@ openai
 slowapi
 redis[hiredis]
 
-# Testing
-pytest
-pytest-asyncio
-
-
-# JinJa2
+# Templating
 jinja2
-
-asgi-lifespan
-
-jose
-
-python-jose[cryptography]
-
 
 # PDF Generation
 reportlab
 pypdf
-
-
-ruff mypy
