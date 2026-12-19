@@ -14,6 +14,9 @@ from app.modules.catalog.repositories.registry import (
 from app.modules.inquiry.repositories.registry import (
     register_inquiry_repositories,
 )
+from app.modules.media.repositories.registry import (
+    register_media_repositories,
+)
 
 
 def get_inquiry_uow(
@@ -22,4 +25,5 @@ def get_inquiry_uow(
     register_authentication_repositories(uow)
     register_catalog_repositories(uow)
     register_inquiry_repositories(uow)
+    register_media_repositories(uow)
     return uow

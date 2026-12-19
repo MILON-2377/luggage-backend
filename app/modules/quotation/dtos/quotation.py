@@ -5,6 +5,10 @@ from decimal import Decimal
 from typing import Literal
 
 from app.modules.quotation.enums import AcceptanceMethod, QuotationStatus
+from app.modules.quotation.enums.change_request_status import (
+    ChangeRequestStatus,
+)
+from app.modules.quotation.enums.rejection_method import RejectionMethod
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +21,23 @@ class CreateQuotationCommand:
 @dataclass(frozen=True, slots=True)
 class CreateQuotationResult:
     quotation_id: uuid.UUID
+    inquiry_id: uuid.UUID
+    quotation_number: str
+    status: str
+    valid_until: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class DuplicateQuotationCommand:
+    quotation_id: uuid.UUID
+    valid_until: datetime | None
+    created_by: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class DuplicateQuotationResult:
+    quotation_id: uuid.UUID
+    source_quotation_id: uuid.UUID
     inquiry_id: uuid.UUID
     quotation_number: str
     status: str
@@ -144,6 +165,21 @@ class UpdateQuotationVersionResult:
     tax_amount: Decimal
     total_amount: Decimal
     currency: str
+
+
+@dataclass(frozen=True, slots=True)
+class SetCurrentQuotationVersionCommand:
+    quotation_id: uuid.UUID
+    version_id: uuid.UUID
+    changed_by: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class SetCurrentQuotationVersionResult:
+    quotation_id: uuid.UUID
+    version_id: uuid.UUID
+    version_number: int
+    previous_version_id: uuid.UUID | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,6 +429,30 @@ class AcceptQuotationResult:
 
 
 @dataclass(frozen=True, slots=True)
+class RejectQuotationCommand:
+    quotation_id: uuid.UUID
+    rejected_by_name: str
+    rejected_by_email: str
+    rejection_method: RejectionMethod
+    reason: str | None
+    recorded_by: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class RejectQuotationResult:
+    quotation_id: uuid.UUID
+    quotation_number: str
+    status: str
+    rejection_id: uuid.UUID
+    quotation_version_id: uuid.UUID
+    rejected_by_name: str
+    rejected_by_email: str
+    rejection_method: str
+    reason: str | None
+    rejected_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class RevokeQuotationAccessTokenCommand:
     quotation_id: uuid.UUID
     token_id: uuid.UUID
@@ -425,3 +485,45 @@ class GetQuotationActivitiesResult:
     quotation_id: uuid.UUID
     items: tuple[QuotationActivityItem, ...]
     total_items: int
+
+
+@dataclass(frozen=True, slots=True)
+class GetQuotationChangeRequestsQuery:
+    quotation_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class QuotationChangeRequestItem:
+    change_request_id: uuid.UUID
+    quotation_version_id: uuid.UUID
+    requested_by_name: str
+    requested_by_email: str
+    message: str
+    status: str
+    resolved_by: uuid.UUID | None
+    resolved_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class GetQuotationChangeRequestsResult:
+    quotation_id: uuid.UUID
+    items: tuple[QuotationChangeRequestItem, ...]
+    total_items: int
+
+
+@dataclass(frozen=True, slots=True)
+class ResolveQuotationChangeRequestCommand:
+    quotation_id: uuid.UUID
+    change_request_id: uuid.UUID
+    status: ChangeRequestStatus
+    resolved_by: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class ResolveQuotationChangeRequestResult:
+    quotation_id: uuid.UUID
+    change_request_id: uuid.UUID
+    status: str
+    resolved_by: uuid.UUID
+    resolved_at: datetime

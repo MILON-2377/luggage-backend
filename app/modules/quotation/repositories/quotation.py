@@ -526,3 +526,74 @@ class QuotationRepository(
 
         result = await self.session.execute(statement)
         return list(result.scalars().all())
+
+    async def get_change_request_for_update(
+        self,
+        quotation_id: uuid.UUID,
+        change_request_id: uuid.UUID,
+    ) -> QuotationChangeRequest | None:
+        statement = (
+            select(QuotationChangeRequest)
+            .where(
+                QuotationChangeRequest.id == change_request_id,
+                QuotationChangeRequest.quotation_id == quotation_id,
+            )
+            .with_for_update()
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    async def get_inquiry_for_update(
+        self,
+        inquiry_id: uuid.UUID,
+    ) -> Inquiry | None:
+        statement = (
+            select(Inquiry)
+            .where(
+                Inquiry.id == inquiry_id,
+                Inquiry.deleted_at.is_(None),
+            )
+            .options(selectinload(Inquiry.items))
+            .with_for_update(of=Inquiry)
+            .execution_options(populate_existing=True)
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    async def draft_exists_for_inquiry(
+        self,
+        inquiry_id: uuid.UUID,
+    ) -> bool:
+        statement = select(
+            exists().where(
+                Quotation.inquiry_id == inquiry_id,
+                Quotation.status == QuotationStatus.DRAFT,
+                Quotation.deleted_at.is_(None),
+            )
+        )
+
+        result = await self.session.execute(statement)
+        return bool(result.scalar_one())
+
+    async def list_expired_sent_for_update(
+        self,
+        now: datetime,
+        limit: int,
+    ) -> list[Quotation]:
+        statement = (
+            select(Quotation)
+            .where(
+                Quotation.deleted_at.is_(None),
+                Quotation.status == QuotationStatus.SENT,
+                Quotation.valid_until.is_not(None),
+                Quotation.valid_until <= now,
+            )
+            .order_by(Quotation.valid_until.asc(), Quotation.id.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+
+        result = await self.session.execute(statement)
+        return list(result.scalars().all())

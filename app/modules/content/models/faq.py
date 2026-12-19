@@ -15,18 +15,38 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.core.database.base import Base
-from app.core.database.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from app.core.database.mixins import (
+    SoftDeleteMixin,
+    TimestampMixin,
+    UUIDPrimaryKeyMixin,
+)
 from app.core.enums.record_status import RecordStatus
+from app.modules.content.enums import Language
 
 if TYPE_CHECKING:
     from app.modules.authentication.models.admin_user import AdminUser
 
 
-class FAQ(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class FAQ(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "faqs"
 
     category: Mapped[str] = mapped_column(
         String(100),
+        nullable=False,
+    )
+
+    language: Mapped[Language] = mapped_column(
+        Enum(
+            Language,
+            name="content_language",
+            values_callable=lambda enum: [item.value for item in enum],
+            native_enum=False,
+            length=5,
+            create_constraint=True,
+            validate_strings=True,
+        ),
+        default=Language.EN,
+        server_default=text("'en'"),
         nullable=False,
     )
 
@@ -96,16 +116,18 @@ class FAQ(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __table_args__ = (
         Index(
-            "ix_faqs_status_category_order",
-            "status",
+            "ix_faqs_published_language_category_order",
+            "language",
             "category",
             "display_order",
-            postgresql_where=text("status = 'published'"),
+            postgresql_where=text("status = 'published' AND deleted_at IS NULL"),
         ),
         Index(
-            "ix_faqs_category_order",
+            "ix_faqs_language_category_order_active",
+            "language",
             "category",
             "display_order",
+            postgresql_where=text("deleted_at IS NULL"),
         ),
         Index(
             "ix_faqs_created_by",

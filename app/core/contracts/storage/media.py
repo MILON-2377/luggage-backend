@@ -69,3 +69,13 @@ class AbstractMediaStorage(ABC):
         expected_file_format: str | None = None,
     ) -> VerifiedAsset:
         raise NotImplementedError
+
+    @abstractmethod
+    async def create_signed_download_url(
+        self,
+        *,
+        public_id: str,
+        media_type: MediaType,
+        expires_in: int,
+    ) -> str:
+        raise NotImplementedError

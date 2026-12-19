@@ -100,6 +100,10 @@ class InquiryDetailResult:
 
 
 @dataclass(frozen=True, slots=True)
+class InquiryAttachmentDownloadResult:
+    url: str
+
+@dataclass(frozen=True, slots=True)
 class UpdateInquiryStatusCommand:
     inquiry_id: uuid.UUID
     status: InquiryStatus

@@ -4,6 +4,8 @@ from datetime import datetime
 
 from app.core.contracts.services.service import AbstractService
 from app.modules.quotation.dtos.quotation import (
+    AcceptQuotationCommand,
+    AcceptQuotationResult,
     CancelQuotationCommand,
     CancelQuotationResult,
     CreateQuotationAccessTokenCommand,
@@ -14,6 +16,8 @@ from app.modules.quotation.dtos.quotation import (
     CreateQuotationVersionResult,
     DeleteQuotationCommand,
     DeleteQuotationResult,
+    DuplicateQuotationCommand,
+    DuplicateQuotationResult,
     ExtendQuotationValidityCommand,
     ExtendQuotationValidityResult,
     GetInquiryQuotationsQuery,
@@ -22,6 +26,8 @@ from app.modules.quotation.dtos.quotation import (
     GetQuotationAccessTokensResult,
     GetQuotationActivitiesQuery,
     GetQuotationActivitiesResult,
+    GetQuotationChangeRequestsQuery,
+    GetQuotationChangeRequestsResult,
     GetQuotationDetailResult,
     GetQuotationVersionQuery,
     GetQuotationVersionResult,
@@ -30,12 +36,18 @@ from app.modules.quotation.dtos.quotation import (
     QuotationListResult,
     QuotationSortBy,
     QuotationStatsResult,
+    RejectQuotationCommand,
+    RejectQuotationResult,
+    ResolveQuotationChangeRequestCommand,
+    ResolveQuotationChangeRequestResult,
     RestoreQuotationCommand,
     RestoreQuotationResult,
     RevokeAllQuotationAccessTokensCommand,
     RevokeQuotationAccessTokenCommand,
     SendQuotationCommand,
     SendQuotationResult,
+    SetCurrentQuotationVersionCommand,
+    SetCurrentQuotationVersionResult,
     SortOrder,
     UpdateQuotationCommand,
     UpdateQuotationResult,
@@ -51,6 +63,13 @@ class AbstractQuotationService(AbstractService):
         self,
         command: CreateQuotationCommand,
     ) -> CreateQuotationResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def duplicate(
+        self,
+        command: DuplicateQuotationCommand,
+    ) -> DuplicateQuotationResult:
         raise NotImplementedError
 
     @abstractmethod
@@ -72,6 +91,13 @@ class AbstractQuotationService(AbstractService):
         self,
         command: UpdateQuotationVersionCommand,
     ) -> UpdateQuotationVersionResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def set_current_version(
+        self,
+        command: SetCurrentQuotationVersionCommand,
+    ) -> SetCurrentQuotationVersionResult:
         raise NotImplementedError
 
     @abstractmethod
@@ -159,6 +185,20 @@ class AbstractQuotationService(AbstractService):
         raise NotImplementedError
 
     @abstractmethod
+    async def accept(
+        self,
+        command: AcceptQuotationCommand,
+    ) -> AcceptQuotationResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def reject(
+        self,
+        command: RejectQuotationCommand,
+    ) -> RejectQuotationResult:
+        raise NotImplementedError
+
+    @abstractmethod
     async def get_version_pdf(
         self,
         query: GetQuotationVersionQuery,
@@ -193,10 +233,23 @@ class AbstractQuotationService(AbstractService):
     ) -> None:
         raise NotImplementedError
 
-
     @abstractmethod
     async def get_activities(
         self,
         query: GetQuotationActivitiesQuery,
     ) -> GetQuotationActivitiesResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_change_requests(
+        self,
+        query: GetQuotationChangeRequestsQuery,
+    ) -> GetQuotationChangeRequestsResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def resolve_change_request(
+        self,
+        command: ResolveQuotationChangeRequestCommand,
+    ) -> ResolveQuotationChangeRequestResult:
         raise NotImplementedError

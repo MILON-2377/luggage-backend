@@ -22,29 +22,37 @@ from app.modules.quotation.contracts.services.quotation import (
 )
 from app.modules.quotation.dependencies.quotation import get_quotation_service
 from app.modules.quotation.dtos.quotation import (
+    AcceptQuotationCommand,
     CancelQuotationCommand,
     CreateQuotationAccessTokenCommand,
     CreateQuotationCommand,
     CreateQuotationVersionCommand,
     CreateQuotationVersionItemCommand,
     DeleteQuotationCommand,
+    DuplicateQuotationCommand,
     ExtendQuotationValidityCommand,
     GetInquiryQuotationsQuery,
     GetQuotationAccessTokensQuery,
     GetQuotationActivitiesQuery,
+    GetQuotationChangeRequestsQuery,
     GetQuotationVersionQuery,
     GetQuotationVersionsQuery,
     QuotationSortBy,
+    RejectQuotationCommand,
+    ResolveQuotationChangeRequestCommand,
     RestoreQuotationCommand,
     RevokeAllQuotationAccessTokensCommand,
     RevokeQuotationAccessTokenCommand,
     SendQuotationCommand,
+    SetCurrentQuotationVersionCommand,
     SortOrder,
     UpdateQuotationCommand,
     UpdateQuotationVersionCommand,
 )
 from app.modules.quotation.enums import QuotationStatus
 from app.modules.quotation.schemas.quotation import (
+    AcceptQuotationRequest,
+    AcceptQuotationResponse,
     CancelQuotationRequest,
     CancelQuotationResponse,
     CreateQuotationAccessTokenResponse,
@@ -53,24 +61,33 @@ from app.modules.quotation.schemas.quotation import (
     CreateQuotationVersionItemRequest,
     CreateQuotationVersionRequest,
     CreateQuotationVersionResponse,
+    DuplicateQuotationRequest,
+    DuplicateQuotationResponse,
     ExtendQuotationValidityRequest,
     ExtendQuotationValidityResponse,
     GetInquiryQuotationsResponse,
     GetQuotationAccessTokensResponse,
     GetQuotationActivitiesResponse,
+    GetQuotationChangeRequestsResponse,
     GetQuotationVersionResponse,
     GetQuotationVersionsResponse,
     InquiryQuotationListItemResponse,
     QuotationAccessTokenItemResponse,
     QuotationActivityItemResponse,
+    QuotationChangeRequestItemResponse,
     QuotationDetailResponse,
     QuotationItemResponse,
     QuotationListItemResponse,
     QuotationListResponse,
     QuotationStatsResponse,
     QuotationVersionResponse,
+    RejectQuotationRequest,
+    RejectQuotationResponse,
+    ResolveQuotationChangeRequestRequest,
+    ResolveQuotationChangeRequestResponse,
     RestoreQuotationResponse,
     SendQuotationResponse,
+    SetCurrentQuotationVersionResponse,
     UpdateQuotationRequest,
     UpdateQuotationResponse,
     UpdateQuotationVersionRequest,
@@ -124,7 +141,6 @@ async def list_quotations(
     sort_by: QuotationSortBy = "created_at",
     sort_order: SortOrder = "desc",
 ) -> QuotationListResponse:
-
 
     result = await service.list_quotations(
         page=pagination.page,
@@ -270,6 +286,37 @@ async def create_quotation_version(
 
 
 @router.post(
+    "/{quotation_id}/duplicate",
+    response_model=DuplicateQuotationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def duplicate_quotation(
+    quotation_id: uuid.UUID,
+    admin: CurrentAdmin,
+    service: Annotated[
+        AbstractQuotationService,
+        Depends(get_quotation_service),
+    ],
+    uow: Annotated[
+        AbstractUnitOfWork,
+        Depends(get_uow),
+    ],
+    payload: DuplicateQuotationRequest | None = None,
+) -> DuplicateQuotationResponse:
+    command = DuplicateQuotationCommand(
+        quotation_id=quotation_id,
+        valid_until=payload.valid_until if payload is not None else None,
+        created_by=admin.id,
+    )
+
+    result = await service.duplicate(command)
+
+    await uow.commit()
+
+    return DuplicateQuotationResponse.model_validate(result)
+
+
+@router.post(
     "",
     response_model=CreateQuotationResponse,
     status_code=status.HTTP_201_CREATED,
@@ -347,6 +394,37 @@ async def update_quotation_version(
     await uow.commit()
 
     return UpdateQuotationVersionResponse.model_validate(result)
+
+
+@router.post(
+    "/{quotation_id}/versions/{version_id}/set-current",
+    response_model=SetCurrentQuotationVersionResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def set_current_quotation_version(
+    quotation_id: uuid.UUID,
+    version_id: uuid.UUID,
+    admin: CurrentAdmin,
+    service: Annotated[
+        AbstractQuotationService,
+        Depends(get_quotation_service),
+    ],
+    uow: Annotated[
+        AbstractUnitOfWork,
+        Depends(get_uow),
+    ],
+) -> SetCurrentQuotationVersionResponse:
+    result = await service.set_current_version(
+        SetCurrentQuotationVersionCommand(
+            quotation_id=quotation_id,
+            version_id=version_id,
+            changed_by=admin.id,
+        )
+    )
+
+    await uow.commit()
+
+    return SetCurrentQuotationVersionResponse.model_validate(result)
 
 
 @router.post(
@@ -496,6 +574,73 @@ async def cancel_quotation(
     await uow.commit()
 
     return CancelQuotationResponse.model_validate(result)
+
+
+@router.post(
+    "/{quotation_id}/accept",
+    response_model=AcceptQuotationResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def accept_quotation(
+    quotation_id: uuid.UUID,
+    payload: AcceptQuotationRequest,
+    admin: CurrentAdmin,
+    service: Annotated[
+        AbstractQuotationService,
+        Depends(get_quotation_service),
+    ],
+    uow: Annotated[
+        AbstractUnitOfWork,
+        Depends(get_uow),
+    ],
+) -> AcceptQuotationResponse:
+    command = AcceptQuotationCommand(
+        quotation_id=quotation_id,
+        accepted_by_name=payload.accepted_by_name,
+        accepted_by_email=payload.accepted_by_email,
+        acceptance_method=payload.acceptance_method,
+        recorded_by=admin.id,
+    )
+
+    result = await service.accept(command)
+
+    await uow.commit()
+
+    return AcceptQuotationResponse.model_validate(result)
+
+
+@router.post(
+    "/{quotation_id}/reject",
+    response_model=RejectQuotationResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def reject_quotation(
+    quotation_id: uuid.UUID,
+    payload: RejectQuotationRequest,
+    admin: CurrentAdmin,
+    service: Annotated[
+        AbstractQuotationService,
+        Depends(get_quotation_service),
+    ],
+    uow: Annotated[
+        AbstractUnitOfWork,
+        Depends(get_uow),
+    ],
+) -> RejectQuotationResponse:
+    command = RejectQuotationCommand(
+        quotation_id=quotation_id,
+        rejected_by_name=payload.rejected_by_name,
+        rejected_by_email=payload.rejected_by_email,
+        rejection_method=payload.rejection_method,
+        reason=payload.reason,
+        recorded_by=admin.id,
+    )
+
+    result = await service.reject(command)
+
+    await uow.commit()
+
+    return RejectQuotationResponse.model_validate(result)
 
 
 @router.get(
@@ -767,3 +912,65 @@ async def get_quotation_activities(
         ],
         total_items=result.total_items,
     )
+
+
+@router.get(
+    "/{quotation_id}/change-requests",
+    response_model=GetQuotationChangeRequestsResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_quotation_change_requests(
+    quotation_id: uuid.UUID,
+    admin: CurrentAdmin,
+    service: Annotated[
+        AbstractQuotationService,
+        Depends(get_quotation_service),
+    ],
+) -> GetQuotationChangeRequestsResponse:
+    result = await service.get_change_requests(
+        GetQuotationChangeRequestsQuery(
+            quotation_id=quotation_id,
+        )
+    )
+
+    return GetQuotationChangeRequestsResponse(
+        quotation_id=result.quotation_id,
+        items=[
+            QuotationChangeRequestItemResponse.model_validate(item)
+            for item in result.items
+        ],
+        total_items=result.total_items,
+    )
+
+
+@router.patch(
+    "/{quotation_id}/change-requests/{change_request_id}",
+    response_model=ResolveQuotationChangeRequestResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def resolve_quotation_change_request(
+    quotation_id: uuid.UUID,
+    change_request_id: uuid.UUID,
+    payload: ResolveQuotationChangeRequestRequest,
+    admin: CurrentAdmin,
+    service: Annotated[
+        AbstractQuotationService,
+        Depends(get_quotation_service),
+    ],
+    uow: Annotated[
+        AbstractUnitOfWork,
+        Depends(get_uow),
+    ],
+) -> ResolveQuotationChangeRequestResponse:
+    result = await service.resolve_change_request(
+        ResolveQuotationChangeRequestCommand(
+            quotation_id=quotation_id,
+            change_request_id=change_request_id,
+            status=payload.status,
+            resolved_by=admin.id,
+        )
+    )
+
+    await uow.commit()
+
+    return ResolveQuotationChangeRequestResponse.model_validate(result)

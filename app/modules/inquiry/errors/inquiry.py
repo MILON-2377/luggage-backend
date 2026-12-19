@@ -71,3 +71,9 @@ class InquiryAttachmentNotFoundError(NotFoundError):
 class InquiryAttachmentNotReadyError(ValidationError):
     def __init__(self, media_asset_id: uuid.UUID) -> None:
         super().__init__(f"Media asset '{media_asset_id}' is not ready for use.")
+
+
+
+class InquiryAttachmentFileNotFoundError(NotFoundError):
+    def __init__(self, attachment_id: uuid.UUID) -> None:
+        super().__init__(f"Inquiry attachment '{attachment_id}' was not found.")

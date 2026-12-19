@@ -39,6 +39,8 @@ _CLOUDINARY_RESOURCE_TYPES = {
     MediaType.DOCUMENT: "raw",
 }
 
+_DELIVERY_TYPE = "upload"
+
 
 class CloudinaryMediaStorage(AbstractMediaStorage):
     def __init__(
@@ -195,4 +197,24 @@ class CloudinaryMediaStorage(AbstractMediaStorage):
             height=metadata.get("height"),
             duration=metadata.get("duration"),
             secure_url=metadata.get("secure_url"),
+        )
+
+    async def create_signed_download_url(
+        self,
+        *,
+        public_id: str,
+        media_type: MediaType,
+        expires_in: int,
+    ) -> str:
+        resource_type = self._get_resource_type(media_type)
+        expires_at = int(time.time()) + expires_in
+
+        return cloudinary.utils.private_download_url(
+            public_id,
+            "",
+            resource_type=resource_type,
+            type=_DELIVERY_TYPE,
+            attachment=True,
+            expires_at=expires_at,
+            **self._credentials,
         )

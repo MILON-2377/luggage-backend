@@ -4,6 +4,7 @@ from abc import abstractmethod
 from app.core.contracts.services.service import AbstractService
 from app.modules.inquiry.dtos.inquiry import (
     AssignInquiryCommand,
+    InquiryAttachmentDownloadResult,
     InquiryDetailResult,
     InquiryListResult,
     InquirySummaryResult,
@@ -17,6 +18,14 @@ from app.modules.inquiry.dtos.public_inquiry import (
 
 
 class AbstractInquiryService(AbstractService):
+    @abstractmethod
+    async def get_attachment_download(
+        self,
+        inquiry_id: uuid.UUID,
+        attachment_id: uuid.UUID,
+    ) -> InquiryAttachmentDownloadResult:
+        raise NotImplementedError
+
     @abstractmethod
     async def list_inquiries(
         self,

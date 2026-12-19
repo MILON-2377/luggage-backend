@@ -49,6 +49,12 @@ ROLE_PERMISSION_POLICY = {
             PermissionAction.UPDATE,
             PermissionAction.DELETE,
         },
+        PermissionResource.REVIEWS: {
+            PermissionAction.CREATE,
+            PermissionAction.READ,
+            PermissionAction.UPDATE,
+            PermissionAction.DELETE,
+        },
         PermissionResource.SETTINGS: {
             PermissionAction.READ,
             PermissionAction.UPDATE,
@@ -72,6 +78,10 @@ ROLE_PERMISSION_POLICY = {
             PermissionAction.READ,
         },
         PermissionResource.INQUIRIES: {
+            PermissionAction.READ,
+            PermissionAction.UPDATE,
+        },
+        PermissionResource.REVIEWS: {
             PermissionAction.READ,
             PermissionAction.UPDATE,
         },

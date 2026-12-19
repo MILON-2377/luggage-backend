@@ -23,6 +23,7 @@ from app.modules.catalog.models import (
     ProductMedia,
     ProductVariant,
 )
+from app.modules.content.models import FAQ, ChatConversation, ChatMessage
 from app.modules.inquiry.models import Inquiry, InquiryAttachment, InquiryItem
 from app.modules.media.models import MediaAsset, MediaFile, MediaStorageLocation
 from app.modules.notification.models import (
@@ -40,6 +41,7 @@ from app.modules.quotation.models import (
     QuotationRejection,
     QuotationVersion,
 )
+from app.modules.review.models import Review
 
 __all__ = [
     "AdminSession",
@@ -80,4 +82,8 @@ __all__ = [
     "Inquiry",
     "InquiryAttachment",
     "InquiryItem",
+    "Review",
+    "ChatConversation",
+    "ChatMessage",
+    "FAQ",
 ]

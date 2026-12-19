@@ -6,6 +6,7 @@ from app.core.contracts.database.repository import AbstractRepository
 from app.modules.inquiry.dtos.inquiry import ListInquiriesQuery
 from app.modules.inquiry.enums import InquiryStatus
 from app.modules.inquiry.models.inquiry import Inquiry
+from app.modules.inquiry.models.inquiry_attachment import InquiryAttachment
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +17,15 @@ class InquiryListRow:
 
 
 class AbstractInquiryRepository(AbstractRepository):
+
+    @abstractmethod
+    async def get_attachment(
+        self,
+        inquiry_id: uuid.UUID,
+        attachment_id: uuid.UUID,
+    ) -> InquiryAttachment | None:
+        raise NotImplementedError
+    
     @abstractmethod
     async def get_admin_page(
         self,

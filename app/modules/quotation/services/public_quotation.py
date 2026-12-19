@@ -4,6 +4,8 @@ from app.core.contracts.database.unit_of_work import AbstractUnitOfWork
 from app.core.contracts.generators.id_generator import AbstractIDGenerator
 from app.core.contracts.security.token_hasher import TokenHasher
 from app.integrations.pdf.quotation_renderer import QuotationPDFRenderer
+from app.modules.inquiry.enums import InquiryStatus
+from app.modules.inquiry.services.helpers import can_transition
 from app.modules.quotation.contracts.repositories.quotation import (
     AbstractQuotationRepository,
 )
@@ -264,6 +266,11 @@ class PublicQuotationService(AbstractPublicQuotationService):
 
         repository.create_acceptance(acceptance)
 
+        inquiry = quotation.inquiry
+        if can_transition(inquiry.status, InquiryStatus.WON):
+            inquiry.status = InquiryStatus.WON
+            inquiry.updated_at = now
+
         quotation.status = QuotationStatus.ACCEPTED
         access_token.last_accessed_at = now
 
@@ -325,6 +332,12 @@ class PublicQuotationService(AbstractPublicQuotationService):
         )
 
         repository.create_rejection(rejection)
+        
+        inquiry = quotation.inquiry
+        if can_transition(inquiry.status, InquiryStatus.LOST):
+            inquiry.status = InquiryStatus.LOST
+            inquiry.updated_at = now
+
 
         quotation.status = QuotationStatus.REJECTED
         access_token.last_accessed_at = now

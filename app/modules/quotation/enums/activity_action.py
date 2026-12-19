@@ -18,3 +18,4 @@ class ActivityAction(StrEnum):
     EXPIRED = "expired"
     DELETED = "deleted"
     RESTORED = "restored"
+    CHANGE_REQUEST_RESOLVED = "change_request_resolved"

@@ -3,6 +3,7 @@ from abc import abstractmethod
 from datetime import datetime
 
 from app.core.contracts.database.repository import AbstractRepository
+from app.modules.inquiry.models.inquiry import Inquiry
 from app.modules.quotation.dtos.quotation import (
     QuotationListFilters,
     QuotationSortBy,
@@ -209,10 +210,40 @@ class AbstractQuotationRepository(AbstractRepository):
     ) -> None:
         raise NotImplementedError
 
-
     @abstractmethod
     async def get_change_requests(
         self,
         quotation_id: uuid.UUID,
     ) -> list[QuotationChangeRequest]:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_change_request_for_update(
+        self,
+        quotation_id: uuid.UUID,
+        change_request_id: uuid.UUID,
+    ) -> QuotationChangeRequest | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def get_inquiry_for_update(
+        self,
+        inquiry_id: uuid.UUID,
+    ) -> Inquiry | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    async def draft_exists_for_inquiry(
+        self,
+        inquiry_id: uuid.UUID,
+    ) -> bool:
+        raise NotImplementedError
+
+
+    @abstractmethod
+    async def list_expired_sent_for_update(
+        self,
+        now: datetime,
+        limit: int,
+    ) -> list[Quotation]:
         raise NotImplementedError

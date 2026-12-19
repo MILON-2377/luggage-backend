@@ -12,7 +12,7 @@ from app.modules.catalog.contracts.services.product_category import (
 from app.modules.catalog.dependencies.product_category import (
     get_product_category_service,
 )
-from app.modules.catalog.schemas.product_category import (
+from app.modules.catalog.schemas.public_product_category import (
     PublicProductCategoryListResponse,
     PublicProductCategoryTreeItemResponse,
 )

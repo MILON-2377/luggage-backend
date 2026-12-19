@@ -2,6 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import RedirectResponse
 
 from app.core.contracts.database.unit_of_work import AbstractUnitOfWork
 from app.core.database.dependencies import get_uow
@@ -116,6 +117,31 @@ async def get_inquiry(
     result = await service.get_by_id(inquiry_id)
 
     return InquiryDetailResponse.model_validate(result)
+
+
+@router.get(
+    "/{inquiry_id}/attachments/{attachment_id}/download",
+    status_code=status.HTTP_302_FOUND,
+    response_class=RedirectResponse,
+)
+async def download_inquiry_attachment(
+    inquiry_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+    service: Annotated[
+        AbstractInquiryService,
+        Depends(get_inquiry_service),
+    ],
+) -> RedirectResponse:
+    result = await service.get_attachment_download(inquiry_id, attachment_id)
+
+    return RedirectResponse(
+        url=result.url,
+        status_code=status.HTTP_302_FOUND,
+        headers={
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @router.patch(

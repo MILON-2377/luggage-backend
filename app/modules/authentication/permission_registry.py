@@ -172,4 +172,20 @@ PERMISSION_REGISTRY = (
             PermissionAction.UPDATE,
         )
     ),
+    
+    # Reviews.
+    *(
+        PermissionDefinition(
+            resource=PermissionResource.REVIEWS,
+            action=action,
+            name=f"{action.value.title()} Reviews",
+            description=f"{action.value.title()} customer reviews.",
+        )
+        for action in (
+            PermissionAction.CREATE,
+            PermissionAction.READ,
+            PermissionAction.UPDATE,
+            PermissionAction.DELETE,
+        )
+    ),
 )

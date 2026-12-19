@@ -23,6 +23,20 @@ class InquiryRepository(
     BaseRepository[Inquiry],
     AbstractInquiryRepository,
 ):
+    async def get_attachment(
+        self,
+        inquiry_id: uuid.UUID,
+        attachment_id: uuid.UUID,
+    ) -> InquiryAttachment | None:
+        result = await self.session.execute(
+            select(InquiryAttachment).where(
+                InquiryAttachment.id == attachment_id,
+                InquiryAttachment.inquiry_id == inquiry_id,
+            )
+        )
+
+        return result.scalar_one_or_none()
+
     @staticmethod
     def _build_admin_filters(
         query: ListInquiriesQuery,

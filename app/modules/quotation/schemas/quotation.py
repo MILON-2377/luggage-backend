@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from pydantic import (
-    AliasChoices,  # new
+    AliasChoices,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -13,7 +13,13 @@ from pydantic import (
 )
 
 from app.core.pagination.schemas import PaginatedResponse
-from app.modules.quotation.enums import QuotationStatus  # new
+from app.modules.quotation.enums import (
+    AcceptanceMethod,
+    ChangeRequestStatus,
+    Currency,
+    QuotationStatus,
+    RejectionMethod,
+)
 
 MAX_TEXT_LENGTH = 5000
 MAX_TERMS_LENGTH = 2000
@@ -33,11 +39,27 @@ class CreateQuotationRequest(BaseModel):
     valid_until: AwareDatetime | None = None
 
 
-
 class CreateQuotationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     quotation_id: uuid.UUID
+    inquiry_id: uuid.UUID
+    quotation_number: str
+    status: QuotationStatus
+    valid_until: AwareDatetime | None
+
+
+class DuplicateQuotationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    valid_until: AwareDatetime | None = None
+
+
+class DuplicateQuotationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    quotation_id: uuid.UUID
+    source_quotation_id: uuid.UUID
     inquiry_id: uuid.UUID
     quotation_number: str
     status: QuotationStatus
@@ -148,6 +170,7 @@ class CreateQuotationVersionItemRequest(BaseModel):
     def item_subtotal(self) -> Decimal:
         return self.quantity * self.unit_price
 
+
 class CreateQuotationVersionRequest(BaseModel):
     model_config = ConfigDict(
         frozen=True,
@@ -155,7 +178,7 @@ class CreateQuotationVersionRequest(BaseModel):
         str_strip_whitespace=True,
     )
 
-    currency: str = Field(default="USD", min_length=3, max_length=3)
+    currency: Currency = Currency.USD
     discount_amount: Decimal = Field(
         default=Decimal("0.00"),
         ge=0,
@@ -188,6 +211,7 @@ class CreateQuotationVersionRequest(BaseModel):
     def _normalize_currency(cls, value):
         return value.strip().upper() if isinstance(value, str) else value
 
+
 class CreateQuotationVersionResponse(BaseModel):
     model_config = ConfigDict(frozen=True, from_attributes=True)
 
@@ -208,6 +232,15 @@ class UpdateQuotationVersionRequest(CreateQuotationVersionRequest):
 
 class UpdateQuotationVersionResponse(CreateQuotationVersionResponse):
     pass
+
+
+class SetCurrentQuotationVersionResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    version_id: uuid.UUID
+    version_number: int
+    previous_version_id: uuid.UUID | None
 
 
 class SendQuotationResponse(BaseModel):
@@ -265,8 +298,6 @@ class UpdateQuotationRequest(BaseModel):
 
     valid_until: AwareDatetime
 
-    
-
 
 class UpdateQuotationResponse(BaseModel):
     model_config = ConfigDict(frozen=True, from_attributes=True)
@@ -320,8 +351,6 @@ class ExtendQuotationValidityRequest(BaseModel):
 
     valid_until: AwareDatetime
 
-    
-
 
 class ExtendQuotationValidityResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -349,6 +378,78 @@ class CancelQuotationResponse(BaseModel):
     quotation_number: str
     status: QuotationStatus
     previous_status: str
+
+
+class AcceptQuotationRequest(BaseModel):
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    accepted_by_name: str = Field(min_length=1, max_length=255)
+    accepted_by_email: str = Field(
+        min_length=3,
+        max_length=255,
+        pattern=r"^[^@\s]+@[^@\s]+$",
+    )
+    acceptance_method: AcceptanceMethod
+
+    @field_validator("accepted_by_email")
+    @classmethod
+    def _normalize_email(cls, value: str) -> str:
+        return value.lower()
+
+
+class AcceptQuotationResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    quotation_number: str
+    status: QuotationStatus
+    acceptance_id: uuid.UUID
+    quotation_version_id: uuid.UUID
+    accepted_by_name: str
+    accepted_by_email: str
+    acceptance_method: AcceptanceMethod
+    accepted_at: AwareDatetime
+
+
+class RejectQuotationRequest(BaseModel):
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    rejected_by_name: str = Field(min_length=1, max_length=255)
+    rejected_by_email: str = Field(
+        min_length=3,
+        max_length=255,
+        pattern=r"^[^@\s]+@[^@\s]+$",
+    )
+    rejection_method: RejectionMethod
+    reason: str | None = Field(default=None, min_length=1, max_length=MAX_TEXT_LENGTH)
+
+    @field_validator("rejected_by_email")
+    @classmethod
+    def _normalize_email(cls, value: str) -> str:
+        return value.lower()
+
+
+class RejectQuotationResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    quotation_number: str
+    status: QuotationStatus
+    rejection_id: uuid.UUID
+    quotation_version_id: uuid.UUID
+    rejected_by_name: str
+    rejected_by_email: str
+    rejection_method: RejectionMethod
+    reason: str | None
+    rejected_at: AwareDatetime
 
 
 class QuotationAccessTokenItemResponse(BaseModel):
@@ -399,3 +500,48 @@ class GetQuotationActivitiesResponse(BaseModel):
     quotation_id: uuid.UUID
     items: list[QuotationActivityItemResponse]
     total_items: int
+
+
+class QuotationChangeRequestItemResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    change_request_id: uuid.UUID
+    quotation_version_id: uuid.UUID
+    requested_by_name: str
+    requested_by_email: str
+    message: str
+    status: ChangeRequestStatus
+    resolved_by: uuid.UUID | None
+    resolved_at: AwareDatetime | None
+    created_at: AwareDatetime
+
+
+class GetQuotationChangeRequestsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    items: list[QuotationChangeRequestItemResponse]
+    total_items: int
+
+
+class ResolveQuotationChangeRequestRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    status: ChangeRequestStatus
+
+    @field_validator("status")
+    @classmethod
+    def _validate_status(cls, value: ChangeRequestStatus) -> ChangeRequestStatus:
+        if value == ChangeRequestStatus.OPEN:
+            raise ValueError("status must be 'resolved' or 'dismissed'")
+        return value
+
+
+class ResolveQuotationChangeRequestResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, from_attributes=True)
+
+    quotation_id: uuid.UUID
+    change_request_id: uuid.UUID
+    status: ChangeRequestStatus
+    resolved_by: uuid.UUID
+    resolved_at: AwareDatetime

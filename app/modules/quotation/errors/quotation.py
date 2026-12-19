@@ -8,6 +8,23 @@ class QuotationInquiryNotFoundError(NotFoundError):
         super().__init__(f"Inquiry '{inquiry_id}' was not found.")
 
 
+class QuotationInquiryNotQuotableError(ConflictError):
+    error_code = "QUOTATION_INQUIRY_NOT_QUOTABLE"
+
+    def __init__(self, inquiry_status: str) -> None:
+        super().__init__(
+            f"A quotation cannot be created for an inquiry with status "
+            f"'{inquiry_status}'."
+        )
+
+
+class QuotationDraftAlreadyExistsError(ConflictError):
+    error_code = "QUOTATION_DRAFT_ALREADY_EXISTS"
+
+    def __init__(self, inquiry_id: str) -> None:
+        super().__init__(f"Inquiry '{inquiry_id}' already has a draft quotation.")
+
+
 class QuotationInvalidValidUntilError(ValidationError):
     error_code = "QUOTATION_INVALID_VALID_UNTIL"
 
@@ -56,6 +73,15 @@ class QuotationCannotBeSentError(ConflictError):
         )
 
 
+class QuotationItemsNotPricedError(ValidationError):
+    error_code = "QUOTATION_ITEMS_NOT_PRICED"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Every quotation item must have a unit price greater than zero "
+            "before the quotation can be sent."
+        )
+
 class QuotationInvalidDateRangeError(ValidationError):
     error_code = "QUOTATION_INVALID_DATE_RANGE"
 
@@ -94,3 +120,65 @@ class QuotationAccessTokenNotFoundError(NotFoundError):
 
     def __init__(self, token_id: str) -> None:
         super().__init__(f"Quotation access token '{token_id}' was not found.")
+
+
+class QuotationCannotBeAcceptedError(ConflictError):
+    error_code = "QUOTATION_CANNOT_BE_ACCEPTED"
+
+    def __init__(self) -> None:
+        super().__init__("Only sent quotations can be accepted.")
+
+
+class QuotationValidityExpiredError(ConflictError):
+    error_code = "QUOTATION_VALIDITY_EXPIRED"
+
+    def __init__(self) -> None:
+        super().__init__("The quotation validity period has expired.")
+
+
+class QuotationInvalidAcceptanceMethodError(ValidationError):
+    error_code = "QUOTATION_INVALID_ACCEPTANCE_METHOD"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Web link acceptance can only be recorded by the customer."
+        )
+
+
+
+class QuotationCannotBeRejectedError(ConflictError):
+    error_code = "QUOTATION_CANNOT_BE_REJECTED"
+
+    def __init__(self) -> None:
+        super().__init__("Only sent quotations can be rejected.")
+
+
+class QuotationInvalidRejectionMethodError(ValidationError):
+    error_code = "QUOTATION_INVALID_REJECTION_METHOD"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Web link rejection can only be recorded by the customer."
+        )
+
+
+
+class QuotationChangeRequestNotFoundError(NotFoundError):
+    error_code = "QUOTATION_CHANGE_REQUEST_NOT_FOUND"
+
+    def __init__(self, change_request_id: str) -> None:
+        super().__init__(f"Change request '{change_request_id}' was not found.")
+
+
+class QuotationChangeRequestAlreadyClosedError(ConflictError):
+    error_code = "QUOTATION_CHANGE_REQUEST_ALREADY_CLOSED"
+
+    def __init__(self) -> None:
+        super().__init__("Only open change requests can be resolved or dismissed.")
+
+
+class QuotationInvalidChangeRequestStatusError(ValidationError):
+    error_code = "QUOTATION_INVALID_CHANGE_REQUEST_STATUS"
+
+    def __init__(self) -> None:
+        super().__init__("A change request can only be set to resolved or dismissed.")

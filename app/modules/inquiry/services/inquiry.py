@@ -3,8 +3,10 @@ from datetime import UTC, datetime
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from math import ceil
 
+from app.core.config import Settings
 from app.core.contracts.database.unit_of_work import AbstractUnitOfWork
 from app.core.contracts.generators.id_generator import AbstractIDGenerator
+from app.core.contracts.storage.media import AbstractMediaStorage
 from app.core.enums.record_status import RecordStatus
 from app.core.errors.base import InternalError
 from app.modules.authentication.contracts.repositories.admin_user import (
@@ -22,6 +24,7 @@ from app.modules.inquiry.contracts.repositories.inquiry import (
 from app.modules.inquiry.contracts.services.inquiry import AbstractInquiryService
 from app.modules.inquiry.dtos.inquiry import (
     AssignInquiryCommand,
+    InquiryAttachmentDownloadResult,
     InquiryDetailAssignee,
     InquiryDetailAttachment,
     InquiryDetailItem,
@@ -42,6 +45,7 @@ from app.modules.inquiry.enums import InquiryStatus
 from app.modules.inquiry.errors.inquiry import (
     InquiryAssigneeNotActiveError,
     InquiryAssigneeNotFoundError,
+    InquiryAttachmentFileNotFoundError,
     InquiryAttachmentNotFoundError,
     InquiryAttachmentNotReadyError,
     InquiryDuplicateAttachmentError,
@@ -63,7 +67,19 @@ from app.modules.inquiry.services.helpers.inquiry_number import (
 from app.modules.media.contracts.repositories.media_asset import (
     AbstractMediaAssetRepository,
 )
-from app.modules.media.enums import MediaStatus
+from app.modules.media.contracts.repositories.media_file import (
+    AbstractMediaFileRepository,
+)
+from app.modules.media.contracts.repositories.media_storage_location import (
+    AbstractMediaStorageLocationRepository,
+)
+from app.modules.media.enums import MediaFileRole, MediaStatus
+from app.modules.media.errors.media import (
+    MediaAssetNotFoundError,
+    MediaAssetNotReadyError,
+    MediaFileNotFoundError,
+    MediaStorageLocationNotFoundError,
+)
 
 INQUIRY_NUMBER_MAX_ATTEMPTS = 5
 ATTACHMENT_FALLBACK_FILE_NAME = "attachment"
@@ -80,10 +96,16 @@ def _parse_ip_address(value: str | None) -> IPv4Address | IPv6Address | None:
 
 class InquiryService(AbstractInquiryService):
     def __init__(
-        self, uow: AbstractUnitOfWork, id_generator: AbstractIDGenerator
+        self,
+        uow: AbstractUnitOfWork,
+        id_generator: AbstractIDGenerator,
+        storage: AbstractMediaStorage,
+        settings: Settings,
     ) -> None:
         self.uow = uow
         self.id_generator = id_generator
+        self.storage = storage
+        self.settings = settings
 
     async def list_inquiries(
         self,
@@ -201,6 +223,60 @@ class InquiryService(AbstractInquiryService):
             items=items,
             attachments=attachments,
         )
+
+    async def get_attachment_download(
+        self,
+        inquiry_id: uuid.UUID,
+        attachment_id: uuid.UUID,
+    ) -> InquiryAttachmentDownloadResult:
+        inquiry_repository = self.uow.get_repository(
+            AbstractInquiryRepository,
+        )
+        asset_repository = self.uow.get_repository(
+            AbstractMediaAssetRepository,
+        )
+        file_repository = self.uow.get_repository(
+            AbstractMediaFileRepository,
+        )
+        location_repository = self.uow.get_repository(
+            AbstractMediaStorageLocationRepository,
+        )
+
+        attachment = await inquiry_repository.get_attachment(
+            inquiry_id,
+            attachment_id,
+        )
+        if attachment is None:
+            raise InquiryAttachmentFileNotFoundError(attachment_id)
+
+        asset = await asset_repository.get_by_id(attachment.media_asset_id)
+        if asset is None:
+            raise MediaAssetNotFoundError(attachment.media_asset_id)
+
+        if asset.status != MediaStatus.READY:
+            raise MediaAssetNotReadyError(
+                media_asset_id=asset.id,
+                status=asset.status,
+            )
+
+        media_file = await file_repository.get_by_asset_and_role(
+            asset.id,
+            MediaFileRole.ORIGINAL,
+        )
+        if media_file is None:
+            raise MediaFileNotFoundError(asset.id)
+
+        location = await location_repository.get_primary_by_file_id(media_file.id)
+        if location is None:
+            raise MediaStorageLocationNotFoundError(asset.id)
+
+        url = await self.storage.create_signed_download_url(
+            public_id=location.storage_key,
+            media_type=asset.media_type,
+            expires_in=self.settings.MEDIA_DOWNLOAD_EXPIRES_SECONDS,
+        )
+
+        return InquiryAttachmentDownloadResult(url=url)
 
     async def update_status(
         self,
