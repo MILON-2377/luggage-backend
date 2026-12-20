@@ -1,4 +1,6 @@
 import logging
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Any
@@ -11,6 +13,7 @@ from app.core.contracts.llm.client import (
     LLMMessage,
     LLMResponse,
     LLMRole,
+    LLMStreamEventType,
 )
 from app.core.contracts.llm.errors import LLMError
 from app.modules.content.contracts.repositories.chat import AbstractChatRepository
@@ -22,6 +25,8 @@ from app.modules.content.contracts.services.chat import AbstractChatService
 from app.modules.content.dtos.chat import (
     ChatCommand,
     ChatResult,
+    ChatStreamEvent,
+    ChatStreamEventType,
     SubmitChatFeedbackCommand,
 )
 from app.modules.content.enums import ChatMessageRole
@@ -42,6 +47,8 @@ from app.modules.content.services.chat_tools import (
 
 logger = logging.getLogger(__name__)
 
+UnitOfWorkFactory = Callable[[], AbstractAsyncContextManager[AbstractUnitOfWork]]
+
 
 def _parse_ip_address(value: str | None) -> IPv4Address | IPv6Address | None:
     if value is None:
@@ -55,118 +62,81 @@ def _parse_ip_address(value: str | None) -> IPv4Address | IPv6Address | None:
 class ChatService(AbstractChatService):
     def __init__(
         self,
-        uow: AbstractUnitOfWork,
+        uow_factory: UnitOfWorkFactory,
         id_generator: AbstractIDGenerator,
         llm_client: AbstractLLMClient,
         settings: Settings,
     ) -> None:
-        self.uow = uow
+        self.uow_factory = uow_factory
         self.id_generator = id_generator
         self.llm_client = llm_client
         self.settings = settings
 
-    async def chat(
+    async def stream_chat(
         self,
         command: ChatCommand,
-    ) -> ChatResult:
+    ) -> AsyncGenerator[ChatStreamEvent, None]:
         if not self.settings.CHATBOT_ENABLED:
             raise ChatUnavailableError()
 
-        chat_repository = self.uow.get_repository(AbstractChatRepository)
-        faq_repository = self.uow.get_repository(AbstractFaqRepository)
-        knowledge_repository = self.uow.get_repository(
-            AbstractProductKnowledgeRepository,
-        )
+        messages = await self._prepare_messages(command)
 
-        daily_limit = self.settings.CHATBOT_DAILY_TOKEN_LIMIT
-        if daily_limit > 0:
-            used = await chat_repository.get_token_usage_since(
-                datetime.now(UTC) - timedelta(days=1),
-            )
-            if used >= daily_limit:
-                logger.warning("Chat daily token limit reached: %d", used)
-                raise ChatUnavailableError()
-
-        history: list[LLMMessage] = []
-
-        if command.conversation_id is not None:
-            conversation = await chat_repository.get_conversation(
-                command.conversation_id,
-            )
-            if conversation is None:
-                raise ChatConversationNotFoundError(command.conversation_id)
-
-            if (
-                conversation.message_count
-                >= self.settings.CHATBOT_MAX_MESSAGES_PER_CONVERSATION
-            ):
-                raise ChatConversationLimitReachedError()
-
-            recent = await chat_repository.list_recent_messages(
-                conversation.id,
-                self.settings.CHATBOT_HISTORY_MESSAGES,
-            )
-            history = [
-                LLMMessage(role=LLMRole(message.role.value), content=message.content)
-                for message in recent
-            ]
-
-        faqs = await faq_repository.list_published()
-        system_prompt = build_system_prompt(
-            company_name=self.settings.CHATBOT_COMPANY_NAME,
-            faqs=faqs,
-            expose_prices=self.settings.CHATBOT_EXPOSE_PRICES,
-            max_faq_chars=self.settings.CHATBOT_FAQ_PROMPT_MAX_CHARS,
-        )
-
-        executor = ChatToolExecutor(
-            knowledge_repository,
-            expose_prices=self.settings.CHATBOT_EXPOSE_PRICES,
-        )
-
-        messages: list[LLMMessage] = [
-            LLMMessage(role=LLMRole.SYSTEM, content=system_prompt),
-            *history,
-            LLMMessage(role=LLMRole.USER, content=command.message),
-        ]
-
-        # Release the database connection before the slow model calls.
-        await self.uow.commit()
-
+        answer_parts: list[str] = []
         prompt_tokens = 0
         completion_tokens = 0
         tool_log: list[dict[str, Any]] = []
-        response: LLMResponse | None = None
+        final_response: LLMResponse | None = None
         max_rounds = self.settings.CHATBOT_MAX_TOOL_ROUNDS
 
         for round_number in range(max_rounds + 1):
             tools = TOOL_DEFINITIONS if round_number < max_rounds else ()
+            round_response: LLMResponse | None = None
 
             try:
-                response = await self.llm_client.generate(
+                async for event in self.llm_client.stream(
                     messages=messages,
                     tools=tools,
-                )
+                ):
+                    if event.type == LLMStreamEventType.TEXT_DELTA:
+                        answer_parts.append(event.text)
+                        yield ChatStreamEvent(
+                            type=ChatStreamEventType.TEXT_DELTA,
+                            text=event.text,
+                        )
+                    elif event.type == LLMStreamEventType.COMPLETED:
+                        round_response = event.response
             except LLMError as exc:
                 logger.warning("Chat generation failed: %s", exc.message)
                 raise ChatUnavailableError() from exc
 
-            prompt_tokens += response.usage.prompt_tokens
-            completion_tokens += response.usage.completion_tokens
+            if round_response is None:
+                logger.warning("Chat stream ended without a completion event.")
+                raise ChatUnavailableError()
 
-            if not response.tool_calls or round_number >= max_rounds:
+            prompt_tokens += round_response.usage.prompt_tokens
+            completion_tokens += round_response.usage.completion_tokens
+            final_response = round_response
+
+            if not round_response.tool_calls or round_number >= max_rounds:
                 break
+
+            if round_response.content:
+                answer_parts.append("\n\n")
+                yield ChatStreamEvent(
+                    type=ChatStreamEventType.TEXT_DELTA,
+                    text="\n\n",
+                )
 
             messages.append(
                 LLMMessage(
                     role=LLMRole.ASSISTANT,
-                    content=response.content,
-                    tool_calls=response.tool_calls,
+                    content=round_response.content,
+                    tool_calls=round_response.tool_calls,
                 )
             )
 
-            for call in response.tool_calls:
-                result = await executor.execute(call.name, call.arguments)
+            for call in round_response.tool_calls:
+                result = await self._run_tool(call.name, call.arguments)
                 tool_log.append({"name": call.name, "arguments": call.arguments})
                 messages.append(
                     LLMMessage(
@@ -176,93 +146,200 @@ class ChatService(AbstractChatService):
                     )
                 )
 
-            # Release the connection used by the tool queries.
-            await self.uow.commit()
+        answer = "".join(answer_parts).strip()
 
-        if response is None or not response.content:
+        if final_response is None or not answer:
             logger.warning("Chat generation returned no answer.")
             raise ChatUnavailableError()
 
-        answer = response.content
-        now = datetime.now(UTC)
-
-        if command.conversation_id is None:
-            conversation = ChatConversation(
-                id=self.id_generator.generate(),
-                language=command.language,
-                ip_address=_parse_ip_address(command.ip_address),
-                user_agent=command.user_agent,
-                message_count=0,
-                last_message_at=now,
-            )
-            chat_repository.create_conversation(conversation)
-            await self.uow.flush()
-        else:
-            locked = await chat_repository.get_conversation_for_update(
-                command.conversation_id,
-            )
-            if locked is None:
-                raise ChatConversationNotFoundError(command.conversation_id)
-            conversation = locked
-
-            if command.language is not None:
-                conversation.language = command.language
-
-        position = conversation.message_count
-
-        assistant_message = ChatMessage(
-            id=self.id_generator.generate(),
-            conversation_id=conversation.id,
-            position=position + 2,
-            role=ChatMessageRole.ASSISTANT,
-            content=answer,
-            provider=response.provider,
-            model=response.model,
+        result = await self._persist(
+            command=command,
+            answer=answer,
+            response=final_response,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            tool_calls=tool_log or None,
+            tool_log=tool_log,
         )
 
-        chat_repository.add_message(
-            ChatMessage(
-                id=self.id_generator.generate(),
-                conversation_id=conversation.id,
-                position=position + 1,
-                role=ChatMessageRole.USER,
-                content=command.message,
-            )
-        )
-        chat_repository.add_message(assistant_message)
-
-        conversation.message_count = position + 2
-        conversation.last_message_at = now
-        conversation.updated_at = now
-
-        await self.uow.flush()
-
-        return ChatResult(
-            conversation_id=conversation.id,
-            message_id=assistant_message.id,
-            answer=answer,
-        )
+        yield ChatStreamEvent(type=ChatStreamEventType.DONE, result=result)
 
     async def submit_feedback(
         self,
         command: SubmitChatFeedbackCommand,
     ) -> None:
-        chat_repository = self.uow.get_repository(AbstractChatRepository)
+        async with self.uow_factory() as uow:
+            chat_repository = uow.get_repository(AbstractChatRepository)
 
-        message = await chat_repository.get_message_for_update(
-            command.conversation_id,
-            command.message_id,
+            message = await chat_repository.get_message_for_update(
+                command.conversation_id,
+                command.message_id,
+            )
+            if message is None:
+                raise ChatMessageNotFoundError(command.message_id)
+
+            if message.role != ChatMessageRole.ASSISTANT:
+                raise ChatFeedbackNotAllowedError()
+
+            message.feedback = command.feedback
+            message.feedback_at = datetime.now(UTC)
+
+            await uow.commit()
+
+    async def _prepare_messages(
+        self,
+        command: ChatCommand,
+    ) -> list[LLMMessage]:
+        async with self.uow_factory() as uow:
+            chat_repository = uow.get_repository(AbstractChatRepository)
+            faq_repository = uow.get_repository(AbstractFaqRepository)
+
+            daily_limit = self.settings.CHATBOT_DAILY_TOKEN_LIMIT
+            if daily_limit > 0:
+                used = await chat_repository.get_token_usage_since(
+                    datetime.now(UTC) - timedelta(days=1),
+                )
+                if used >= daily_limit:
+                    logger.warning("Chat daily token limit reached: %d", used)
+                    raise ChatUnavailableError()
+
+            history: list[LLMMessage] = []
+
+            if command.conversation_id is not None:
+                conversation = await chat_repository.get_conversation(
+                    command.conversation_id,
+                )
+                if conversation is None:
+                    raise ChatConversationNotFoundError(command.conversation_id)
+
+                if (
+                    conversation.message_count
+                    >= self.settings.CHATBOT_MAX_MESSAGES_PER_CONVERSATION
+                ):
+                    raise ChatConversationLimitReachedError()
+
+                recent = await chat_repository.list_recent_messages(
+                    conversation.id,
+                    self.settings.CHATBOT_HISTORY_MESSAGES,
+                )
+                history = [
+                    LLMMessage(
+                        role=LLMRole(message.role.value),
+                        content=message.content,
+                    )
+                    for message in recent
+                ]
+
+            faqs = await faq_repository.list_published()
+            system_prompt = build_system_prompt(
+                company_name=self.settings.CHATBOT_COMPANY_NAME,
+                faqs=faqs,
+                expose_prices=self.settings.CHATBOT_EXPOSE_PRICES,
+                max_faq_chars=self.settings.CHATBOT_FAQ_PROMPT_MAX_CHARS,
+            )
+
+        return [
+            LLMMessage(role=LLMRole.SYSTEM, content=system_prompt),
+            *history,
+            LLMMessage(role=LLMRole.USER, content=command.message),
+        ]
+
+    async def _run_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> str:
+        try:
+            async with self.uow_factory() as uow:
+                repository = uow.get_repository(AbstractProductKnowledgeRepository)
+                executor = ChatToolExecutor(
+                    repository,
+                    expose_prices=self.settings.CHATBOT_EXPOSE_PRICES,
+                )
+                return await executor.execute(name, arguments)
+        except Exception:
+            logger.exception("Chat tool '%s' failed.", name)
+            return '{"error": "The product lookup is temporarily unavailable."}'
+
+    async def _persist(
+        self,
+        *,
+        command: ChatCommand,
+        answer: str,
+        response: LLMResponse,
+        prompt_tokens: int,
+        completion_tokens: int,
+        tool_log: list[dict[str, Any]],
+    ) -> ChatResult:
+        now = datetime.now(UTC)
+
+        async with self.uow_factory() as uow:
+            chat_repository = uow.get_repository(AbstractChatRepository)
+
+            if command.conversation_id is None:
+                conversation = ChatConversation(
+                    id=self.id_generator.generate(),
+                    language=command.language,
+                    ip_address=_parse_ip_address(command.ip_address),
+                    user_agent=command.user_agent,
+                    message_count=0,
+                    last_message_at=now,
+                )
+                chat_repository.create_conversation(conversation)
+                await uow.flush()
+            else:
+                locked = await chat_repository.get_conversation_for_update(
+                    command.conversation_id,
+                )
+                if locked is None:
+                    raise ChatConversationNotFoundError(command.conversation_id)
+
+                if (
+                    locked.message_count
+                    >= self.settings.CHATBOT_MAX_MESSAGES_PER_CONVERSATION
+                ):
+                    raise ChatConversationLimitReachedError()
+
+                conversation = locked
+
+                if command.language is not None:
+                    conversation.language = command.language
+
+            conversation_id = conversation.id
+            position = conversation.message_count
+            assistant_id = self.id_generator.generate()
+
+            chat_repository.add_message(
+                ChatMessage(
+                    id=self.id_generator.generate(),
+                    conversation_id=conversation_id,
+                    position=position + 1,
+                    role=ChatMessageRole.USER,
+                    content=command.message,
+                )
+            )
+            chat_repository.add_message(
+                ChatMessage(
+                    id=assistant_id,
+                    conversation_id=conversation_id,
+                    position=position + 2,
+                    role=ChatMessageRole.ASSISTANT,
+                    content=answer,
+                    provider=response.provider,
+                    model=response.model,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    tool_calls=tool_log or None,
+                )
+            )
+
+            conversation.message_count = position + 2
+            conversation.last_message_at = now
+            conversation.updated_at = now
+
+            await uow.commit()
+
+        return ChatResult(
+            conversation_id=conversation_id,
+            message_id=assistant_id,
+            answer=answer,
         )
-        if message is None:
-            raise ChatMessageNotFoundError(command.message_id)
-
-        if message.role != ChatMessageRole.ASSISTANT:
-            raise ChatFeedbackNotAllowedError()
-
-        message.feedback = command.feedback
-        message.feedback_at = datetime.now(UTC)
-
-        await self.uow.flush()

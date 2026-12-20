@@ -1,5 +1,5 @@
 import json
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import openai
@@ -11,11 +11,14 @@ from app.core.contracts.llm.client import (
     LLMMessage,
     LLMResponse,
     LLMRole,
+    LLMStreamEvent,
+    LLMStreamEventType,
     LLMToolCall,
     LLMToolDefinition,
     LLMUsage,
 )
 from app.core.contracts.llm.errors import (
+    LLMError,
     LLMInvalidResponseError,
     LLMProviderError,
     LLMRateLimitError,
@@ -65,14 +68,14 @@ class OpenAICompatibleLLMClient(AbstractLLMClient):
     async def close(self) -> None:
         await self._client.close()
 
-    async def generate(
+    def _build_payload(
         self,
         *,
         messages: Sequence[LLMMessage],
-        tools: Sequence[LLMToolDefinition] = (),
-        temperature: float | None = None,
-        max_output_tokens: int | None = None,
-    ) -> LLMResponse:
+        tools: Sequence[LLMToolDefinition],
+        temperature: float | None,
+        max_output_tokens: int | None,
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": [self._to_wire_message(message) for message in messages],
@@ -90,21 +93,159 @@ class OpenAICompatibleLLMClient(AbstractLLMClient):
             payload["tools"] = [self._to_wire_tool(tool) for tool in tools]
             payload["tool_choice"] = "auto"
 
-        try:
-            completion = await self._client.chat.completions.create(**payload)
-        except openai.APITimeoutError as exc:
-            raise LLMTimeoutError("The language model request timed out.") from exc
-        except openai.RateLimitError as exc:
-            raise LLMRateLimitError("The language model rate limit was hit.") from exc
-        except openai.APIConnectionError as exc:
-            raise LLMProviderError("Could not reach the language model.") from exc
-        except openai.APIStatusError as exc:
-            raise LLMProviderError(
+        return payload
+
+    @staticmethod
+    def _translate_error(exc: openai.APIError) -> LLMError:
+        if isinstance(exc, openai.APITimeoutError):
+            return LLMTimeoutError("The language model request timed out.")
+        if isinstance(exc, openai.RateLimitError):
+            return LLMRateLimitError("The language model rate limit was hit.")
+        if isinstance(exc, openai.APIConnectionError):
+            return LLMProviderError("Could not reach the language model.")
+        if isinstance(exc, openai.APIStatusError):
+            return LLMProviderError(
                 "The language model returned an error.",
                 status_code=exc.status_code,
-            ) from exc
+            )
+        return LLMProviderError("The language model returned an error.")
+
+    async def generate(
+        self,
+        *,
+        messages: Sequence[LLMMessage],
+        tools: Sequence[LLMToolDefinition] = (),
+        temperature: float | None = None,
+        max_output_tokens: int | None = None,
+    ) -> LLMResponse:
+        payload = self._build_payload(
+            messages=messages,
+            tools=tools,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+        )
+
+        try:
+            completion = await self._client.chat.completions.create(**payload)
+        except openai.APIError as exc:
+            raise self._translate_error(exc) from exc
 
         return self._parse_completion(completion)
+
+    async def stream(
+        self,
+        *,
+        messages: Sequence[LLMMessage],
+        tools: Sequence[LLMToolDefinition] = (),
+        temperature: float | None = None,
+        max_output_tokens: int | None = None,
+    ) -> AsyncIterator[LLMStreamEvent]:
+        payload = self._build_payload(
+            messages=messages,
+            tools=tools,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+        )
+        payload["stream"] = True
+        payload["stream_options"] = {"include_usage": True}
+
+        parts: list[str] = []
+        pending: dict[int, dict[str, str]] = {}
+        finish_reason = ""
+        usage: Any = None
+        model_name = self._model
+
+        try:
+            response_stream = await self._client.chat.completions.create(**payload)
+
+            async with response_stream:
+                async for chunk in response_stream:
+                    if chunk.model:
+                        model_name = chunk.model
+
+                    if chunk.usage is not None:
+                        usage = chunk.usage
+
+                    if not chunk.choices:
+                        continue
+
+                    choice = chunk.choices[0]
+                    delta = choice.delta
+
+                    if delta.content:
+                        parts.append(delta.content)
+                        yield LLMStreamEvent(
+                            type=LLMStreamEventType.TEXT_DELTA,
+                            text=delta.content,
+                        )
+
+                    for fragment in delta.tool_calls or []:
+                        slot = pending.setdefault(
+                            fragment.index,
+                            {"id": "", "name": "", "arguments": ""},
+                        )
+                        if fragment.id:
+                            slot["id"] = fragment.id
+                        if fragment.function is not None:
+                            if fragment.function.name:
+                                slot["name"] = fragment.function.name
+                            if fragment.function.arguments:
+                                slot["arguments"] += fragment.function.arguments
+
+                    if choice.finish_reason:
+                        finish_reason = choice.finish_reason
+        except openai.APIError as exc:
+            raise self._translate_error(exc) from exc
+
+        tool_calls: list[LLMToolCall] = []
+        for index in sorted(pending):
+            slot = pending[index]
+
+            if not slot["id"] or not slot["name"]:
+                raise LLMInvalidResponseError(
+                    "The language model returned an incomplete tool call."
+                )
+
+            try:
+                arguments = json.loads(slot["arguments"] or "{}")
+            except json.JSONDecodeError as exc:
+                raise LLMInvalidResponseError(
+                    "The language model returned invalid tool arguments."
+                ) from exc
+
+            if not isinstance(arguments, dict):
+                raise LLMInvalidResponseError(
+                    "The language model returned invalid tool arguments."
+                )
+
+            tool_calls.append(
+                LLMToolCall(
+                    id=slot["id"],
+                    name=slot["name"],
+                    arguments=arguments,
+                )
+            )
+
+        content = "".join(parts).strip()
+
+        yield LLMStreamEvent(
+            type=LLMStreamEventType.COMPLETED,
+            response=LLMResponse(
+                content=content or None,
+                tool_calls=tuple(tool_calls),
+                finish_reason=_FINISH_REASONS.get(
+                    finish_reason,
+                    LLMFinishReason.OTHER,
+                ),
+                usage=LLMUsage(
+                    prompt_tokens=usage.prompt_tokens if usage else 0,
+                    completion_tokens=usage.completion_tokens if usage else 0,
+                    total_tokens=usage.total_tokens if usage else 0,
+                ),
+                provider=self._provider_name,
+                model=model_name,
+            ),
+        )
 
     def _parse_completion(self, completion: Any) -> LLMResponse:
         if not completion.choices:

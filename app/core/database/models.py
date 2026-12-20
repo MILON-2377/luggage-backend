@@ -31,6 +31,13 @@ from app.modules.notification.models import (
     Notification,
     NotificationRecipient,
 )
+from app.modules.payment.models import (
+    PaymentAccessToken,
+    PaymentEvent,
+    PaymentRefund,
+    PaymentRequest,
+    PaymentTransaction,
+)
 from app.modules.quotation.models import (
     Quotation,
     QuotationAcceptance,
@@ -86,4 +93,9 @@ __all__ = [
     "ChatConversation",
     "ChatMessage",
     "FAQ",
+    "PaymentAccessToken",
+    "PaymentEvent",
+    "PaymentRefund",
+    "PaymentRequest",
+    "PaymentTransaction",
 ]

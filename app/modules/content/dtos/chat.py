@@ -1,5 +1,6 @@
 import uuid
 from dataclasses import dataclass
+from enum import StrEnum
 
 from app.modules.content.enums import ChatFeedback, Language
 
@@ -19,7 +20,16 @@ class ChatResult:
     message_id: uuid.UUID
     answer: str
 
+class ChatStreamEventType(StrEnum):
+    TEXT_DELTA = "text_delta"
+    DONE = "done"
 
+
+@dataclass(frozen=True, slots=True)
+class ChatStreamEvent:
+    type: ChatStreamEventType
+    text: str = ""
+    result: ChatResult | None = None
 
 @dataclass(frozen=True, slots=True)
 class SubmitChatFeedbackCommand:

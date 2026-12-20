@@ -147,10 +147,8 @@ class Settings(BaseSettings):
     CLOUDINARY_API_SECRET: SecretStr
     CLOUDINARY_UPLOAD_PRESET: str
 
-
     REVIEW_IP_HASH_SALT: str
     TRUST_PROXY_HEADERS: bool = False
-
 
     # LLM
     LLM_PROVIDER_NAME: str = "deepseek"
@@ -161,7 +159,6 @@ class Settings(BaseSettings):
     LLM_MAX_RETRIES: int = Field(default=2, ge=0, le=5)
     LLM_TEMPERATURE: float = Field(default=0.2, ge=0, le=2)
     LLM_MAX_OUTPUT_TOKENS: int = Field(default=800, ge=1, le=8192)
-
 
     # Chatbot
     CHATBOT_ENABLED: bool = True
@@ -174,5 +171,7 @@ class Settings(BaseSettings):
     CHATBOT_EXPOSE_PRICES: bool = False
     CHATBOT_FAQ_PROMPT_MAX_CHARS: int = Field(default=60000, ge=1000)
 
+    # Payment
+    
 
 settings = Settings()

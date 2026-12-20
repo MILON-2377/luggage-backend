@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -18,6 +18,8 @@ class LLMFinishReason(StrEnum):
     LENGTH = "length"
     CONTENT_FILTER = "content_filter"
     OTHER = "other"
+
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +61,17 @@ class LLMResponse:
     model: str
 
 
+class LLMStreamEventType(StrEnum):
+    TEXT_DELTA = "text_delta"
+    COMPLETED = "completed"
+
+
+@dataclass(frozen=True, slots=True)
+class LLMStreamEvent:
+    type: LLMStreamEventType
+    text: str = ""
+    response: LLMResponse | None = None
+
 class AbstractLLMClient(ABC):
     @property
     @abstractmethod
@@ -79,4 +92,16 @@ class AbstractLLMClient(ABC):
         temperature: float | None = None,
         max_output_tokens: int | None = None,
     ) -> LLMResponse:
+        raise NotImplementedError
+
+
+    @abstractmethod
+    def stream(
+        self,
+        *,
+        messages: Sequence[LLMMessage],
+        tools: Sequence[LLMToolDefinition] = (),
+        temperature: float | None = None,
+        max_output_tokens: int | None = None,
+    ) -> AsyncIterator[LLMStreamEvent]:
         raise NotImplementedError

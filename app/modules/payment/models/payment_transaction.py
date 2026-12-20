@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     Enum,
@@ -20,9 +21,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.core.database.base import Base
 from app.core.database.mixins import TimestampMixin, UUIDPrimaryKeyMixin
-from app.modules.payment.enums import PaymentMethod, PaymentTransactionStatus
+from app.modules.payment.enums import (
+    PaymentGateway,
+    PaymentMethod,
+    PaymentTransactionStatus,
+)
 
 if TYPE_CHECKING:
+    from app.modules.payment.models.payment_refund import PaymentRefund
+
     from app.modules.payment.models.payment_event import PaymentEvent
     from app.modules.payment.models.payment_request import PaymentRequest
 
@@ -43,6 +50,29 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     transaction_number: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
+    )
+
+    idempotency_key: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+    )
+
+    payment_gateway: Mapped[PaymentGateway] = mapped_column(
+        Enum(
+            PaymentGateway,
+            name="payment_transaction_gateway",
+            values_callable=lambda enum: [item.value for item in enum],
+            native_enum=False,
+            length=50,
+            create_constraint=True,
+            validate_strings=True,
+        ),
+        nullable=False,
+    )
+
+    gateway_payment_id: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
     )
 
     gateway_transaction_id: Mapped[str | None] = mapped_column(
@@ -88,6 +118,16 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
 
+    checkout_url: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    checkout_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     failure_code: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,
@@ -96,6 +136,13 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     failure_message: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
+    )
+
+    requires_review: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
     )
 
     gateway_response: Mapped[dict[str, Any] | None] = mapped_column(
@@ -111,6 +158,7 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     payment_request: Mapped["PaymentRequest"] = relationship(
         "PaymentRequest",
         back_populates="transactions",
+        foreign_keys=[payment_request_id],
         lazy="raise",
     )
 
@@ -122,6 +170,14 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         lazy="raise",
     )
 
+    refunds: Mapped[list["PaymentRefund"]] = relationship(
+        "PaymentRefund",
+        back_populates="payment_transaction",
+        foreign_keys="PaymentRefund.payment_transaction_id",
+        passive_deletes="all",
+        lazy="raise",
+    )
+
     __table_args__ = (
         Index(
             "uq_payment_transactions_transaction_number",
@@ -129,7 +185,20 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             unique=True,
         ),
         Index(
-            "uq_payment_transactions_gateway_transaction_id",
+            "uq_payment_transactions_idempotency_key",
+            "idempotency_key",
+            unique=True,
+        ),
+        Index(
+            "uq_payment_transactions_gateway_payment",
+            "payment_gateway",
+            "gateway_payment_id",
+            unique=True,
+            postgresql_where=text("gateway_payment_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_payment_transactions_gateway_transaction",
+            "payment_gateway",
             "gateway_transaction_id",
             unique=True,
             postgresql_where=text("gateway_transaction_id IS NOT NULL"),
@@ -143,16 +212,27 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "uq_payment_transactions_one_succeeded_per_request",
             "payment_request_id",
             unique=True,
-            postgresql_where=text("status = 'succeeded'"),
+            postgresql_where=text(
+                "status IN ('succeeded', 'partially_refunded', 'refunded')"
+            ),
         ),
         Index(
             "ix_payment_transactions_in_flight_created_at",
             "created_at",
             postgresql_where=text("status IN ('pending', 'processing')"),
         ),
+        Index(
+            "ix_payment_transactions_requires_review",
+            "created_at",
+            postgresql_where=text("requires_review"),
+        ),
         CheckConstraint(
             "length(trim(transaction_number)) > 0",
             name="ck_payment_transactions_transaction_number_not_blank",
+        ),
+        CheckConstraint(
+            "length(trim(idempotency_key)) > 0",
+            name="ck_payment_transactions_idempotency_key_not_blank",
         ),
         CheckConstraint(
             "amount > 0",
@@ -175,13 +255,19 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ck_payment_transactions_failure_message_only_when_failed",
         ),
         CheckConstraint(
+            "payment_gateway = 'manual' "
+            "OR status IN ('pending', 'failed', 'cancelled') "
+            "OR gateway_payment_id IS NOT NULL",
+            name="ck_payment_transactions_gateway_requires_payment_id",
+        ),
+        CheckConstraint(
             "gateway_response IS NULL OR jsonb_typeof(gateway_response) = 'object'",
             name="ck_payment_transactions_gateway_response_is_object",
         ),
     )
 
-    @validates("transaction_number")
-    def _strip_transaction_number(self, _key: str, value: str) -> str:
+    @validates("transaction_number", "idempotency_key")
+    def _strip_required(self, _key: str, value: str) -> str:
         return value.strip()
 
     @validates("currency")
@@ -189,7 +275,9 @@ class PaymentTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         return value.strip().upper()
 
     @validates(
+        "gateway_payment_id",
         "gateway_transaction_id",
+        "checkout_url",
         "failure_code",
         "failure_message",
     )

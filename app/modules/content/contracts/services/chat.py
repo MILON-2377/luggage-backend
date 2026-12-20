@@ -1,19 +1,20 @@
 from abc import abstractmethod
+from collections.abc import AsyncGenerator
 
 from app.core.contracts.services.service import AbstractService
 from app.modules.content.dtos.chat import (
     ChatCommand,
-    ChatResult,
+    ChatStreamEvent,
     SubmitChatFeedbackCommand,
 )
 
 
 class AbstractChatService(AbstractService):
     @abstractmethod
-    async def chat(
+    def stream_chat(
         self,
         command: ChatCommand,
-    ) -> ChatResult:
+    ) -> AsyncGenerator[ChatStreamEvent, None]:
         raise NotImplementedError
 
 

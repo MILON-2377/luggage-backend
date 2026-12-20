@@ -26,7 +26,6 @@ from app.core.database.mixins import (
     UUIDPrimaryKeyMixin,
 )
 from app.modules.payment.enums import (
-    PaymentGateway,
     PaymentMethod,
     PaymentRequestStatus,
     PaymentType,
@@ -35,6 +34,7 @@ from app.modules.payment.enums import (
 if TYPE_CHECKING:
     from app.modules.authentication.models.admin_user import AdminUser
     from app.modules.payment.models.payment_event import PaymentEvent
+    from app.modules.payment.models.payment_transaction import PaymentTransaction
     from app.modules.quotation.models.quotation import Quotation
     from app.modules.quotation.models.quotation_version import QuotationVersion
 
@@ -123,24 +123,6 @@ class PaymentRequest(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base)
         nullable=True,
     )
 
-    payment_gateway: Mapped[PaymentGateway | None] = mapped_column(
-        Enum(
-            PaymentGateway,
-            name="payment_gateway",
-            values_callable=lambda enum: [item.value for item in enum],
-            native_enum=False,
-            length=50,
-            create_constraint=True,
-            validate_strings=True,
-        ),
-        nullable=True,
-    )
-
-    gateway_payment_id: Mapped[str | None] = mapped_column(
-        String(255),
-        nullable=True,
-    )
-
     description: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
@@ -184,6 +166,14 @@ class PaymentRequest(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base)
         lazy="raise",
     )
 
+    transactions: Mapped[list["PaymentTransaction"]] = relationship(
+        "PaymentTransaction",
+        back_populates="payment_request",
+        foreign_keys="PaymentTransaction.payment_request_id",
+        passive_deletes="all",
+        lazy="raise",
+    )
+
     events: Mapped[list["PaymentEvent"]] = relationship(
         "PaymentEvent",
         back_populates="payment_request",
@@ -203,13 +193,6 @@ class PaymentRequest(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base)
             "uq_payment_requests_payment_number",
             "payment_number",
             unique=True,
-        ),
-        Index(
-            "uq_payment_requests_gateway_payment",
-            "payment_gateway",
-            "gateway_payment_id",
-            unique=True,
-            postgresql_where=text("gateway_payment_id IS NOT NULL"),
         ),
         Index(
             "uq_payment_requests_quotation_installment_active",
@@ -273,15 +256,9 @@ class PaymentRequest(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base)
             name="ck_payment_requests_installment_number_matches_type",
         ),
         CheckConstraint(
-            "(status IN ('paid', 'refunded')) = (paid_at IS NOT NULL)",
+            "(status IN ('paid', 'partially_refunded', 'refunded')) "
+            "= (paid_at IS NOT NULL)",
             name="ck_payment_requests_paid_at_matches_status",
-        ),
-        CheckConstraint(
-            "payment_gateway IS NULL "
-            "OR payment_gateway = 'manual' "
-            "OR status = 'pending' "
-            "OR gateway_payment_id IS NOT NULL",
-            name="ck_payment_requests_gateway_requires_payment_id",
         ),
     )
 
@@ -293,7 +270,7 @@ class PaymentRequest(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base)
     def _normalize_currency(self, _key: str, value: str) -> str:
         return value.strip().upper()
 
-    @validates("gateway_payment_id", "description")
+    @validates("description")
     def _strip_optional(self, _key: str, value: str | None) -> str | None:
         if value is None:
             return None
